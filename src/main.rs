@@ -12,6 +12,7 @@ mod config;
 mod email;
 mod highlight;
 mod index;
+mod mailbox;
 mod message;
 mod models;
 mod search;
@@ -50,12 +51,14 @@ fn expand_mail_root_path(mail_root: PathBuf) -> Result<PathBuf> {
     Ok(expanded)
 }
 
-/// One result as a TAB-separated line: date, from, subject, message-id, path.
+/// One result as a TAB-separated line: date, from, subject, message-id, path,
+/// mailbox.
 ///
 /// No header row, so the output pipes straight into `cut`/`awk`; the column
 /// order is documented in the README. A tab inside a value would shift every
 /// later column, so values are cleaned rather than quoted — headers cannot
-/// legitimately contain one, and a path with a tab is pathological.
+/// legitimately contain one, and a path with a tab is pathological. The mailbox
+/// comes last so scripts that already `cut -f5` the path keep working.
 fn tsv_line(result: &models::SearchResult) -> String {
     let field = |value: &str| value.replace('\t', " ");
     [
@@ -64,6 +67,7 @@ fn tsv_line(result: &models::SearchResult) -> String {
         field(&result.subject),
         field(result.message_id.as_deref().unwrap_or("")),
         field(&result.file_path),
+        field(&result.mailbox),
     ]
     .join("\t")
 }

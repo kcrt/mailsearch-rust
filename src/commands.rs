@@ -101,6 +101,7 @@ fn thousands(value: usize) -> String {
 pub fn dump(path: &Path, headers_only: bool, strip_quotes: bool, prefer_html: bool) -> Result<()> {
     let message = Message::load(path)?;
     println!("===== {} =====", path.display());
+    println!("Mailbox: {}", crate::mailbox::mailbox_label(path));
     for (name, value) in message.display_headers() {
         println!("{name}: {value}");
     }

@@ -33,6 +33,11 @@ pub struct SearchResult {
     pub message_id: Option<String>,
     #[serde(rename = "path")]
     pub file_path: String,
+    /// The mailbox the file sits in: `Inbox`, `Sent`, `Draft`, `Trash`,
+    /// `Archive`, `Junk`, `Outbox`, or the folder's own name. See
+    /// [`crate::mailbox::mailbox_label`]. Shown so a draft or a binned copy is
+    /// not mistaken for mail that was actually sent or received.
+    pub mailbox: String,
     #[serde(skip)]
     pub content: String,
 }

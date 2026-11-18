@@ -473,6 +473,7 @@ pub fn process_emlx_file(
         timestamp,
         message_id,
         file_path: path.display().to_string(),
+        mailbox: crate::mailbox::mailbox_label(path),
         content: text_content,
     })
 }

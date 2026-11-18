@@ -386,10 +386,11 @@ fn draw_ui(f: &mut Frame, app: &App) {
     let content = if let Some(result) = app.selected_result() {
         // Format metadata header
         let mut metadata = format!(
-            "From: {}\nDate: {}\nSubject: {}",
+            "From: {}\nDate: {}\nSubject: {}\nMailbox: {}",
             result.from_addr,
             result.date_str,
-            result.subject
+            result.subject,
+            result.mailbox
         );
 
         // Add To if present
@@ -629,6 +630,7 @@ mod tests {
             timestamp: Some(timestamp),
             message_id: Some("<sample@example.com>".to_string()),
             file_path: "/path".to_string(),
+            mailbox: "Inbox".to_string(),
             content: "Content".to_string(),
         }
     }

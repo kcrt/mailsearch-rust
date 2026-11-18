@@ -66,7 +66,7 @@ mailsearch attachments [OPTIONS] <TARGET>...   # list or save its attachments
 - `--days <N>` - Only search mail from the last N days (max 36500). `--days 0` means today only. Cannot be combined with `--this-week`.
 - `--sort <ORDER>` - Sort results before display/output. One of `none` (default), `date-asc`, `date-desc`, `subject`, `from`, `to`. When combined with `--limit`, results are sorted first and then truncated (i.e. the top-N).
 - `--json` - Print results to stdout as a JSON array instead of launching the TUI. Each entry contains `subject`, `from`, `to`, `cc`, `date`, `timestamp` (Unix epoch seconds, `null` if the date could not be determined), `message_id` (angle brackets included, `null` if the message has none — e.g. an unsent draft), and `path`. The message body is omitted.
-- `--tsv` - Print one TAB-separated line per result instead of launching the TUI: `date`, `from`, `subject`, `message-id`, `path`. No header row. Cannot be combined with `--json`. See [Machine-readable output](#machine-readable-output).
+- `--tsv` - Print one TAB-separated line per result instead of launching the TUI: `date`, `from`, `subject`, `message-id`, `path`, `mailbox`. No header row. Cannot be combined with `--json`. See [Machine-readable output](#machine-readable-output).
 
 ### Examples
 
@@ -324,8 +324,16 @@ exactly like an attachment and are excluded:
 identifying fields as one TAB-separated line per result, in this column order:
 
 ```
-date <TAB> from <TAB> subject <TAB> message-id <TAB> path
+date <TAB> from <TAB> subject <TAB> message-id <TAB> path <TAB> mailbox
 ```
+
+`mailbox` says which mailbox the file is in, so an unsent draft or a copy in the
+trash is not mistaken for mail that was sent or received. The common roles get
+one label each whatever the server calls the folder: `Inbox`, `Sent`, `Draft`,
+`Trash`, `Archive`, `Junk`, `Outbox` (`Sent Messages` is `Sent`, `spam` is
+`Junk`, `Archive/2015` is `Archive`). Any other folder keeps its own name, with
+`/` between levels. `--json` carries the same value as `mailbox`, `dump` prints
+it as a `Mailbox:` line, and the TUI shows it with the headers.
 
 There is no header row, so the output pipes straight into the usual tools:
 

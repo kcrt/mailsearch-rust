@@ -109,6 +109,7 @@ mod tests {
             timestamp,
             message_id: None,
             file_path: String::new(),
+            mailbox: String::new(),
             content: String::new(),
         }
     }

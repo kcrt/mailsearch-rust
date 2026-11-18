@@ -191,7 +191,7 @@ pub struct Config {
     pub json: bool,
 
     /// Output one TAB-separated line per result instead of the interactive TUI:
-    /// date, from, subject, message-id, path
+    /// date, from, subject, message-id, path, mailbox
     // TAB rather than a printable separator: a tab cannot survive inside a
     // header value (it is folding whitespace there), while `|` legitimately
     // appears in subjects. Any tab that does turn up in a value is replaced
