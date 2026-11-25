@@ -280,7 +280,89 @@ fn part_is_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
         // Referenced from the HTML body as `cid:`, i.e. embedded, not attached.
         return false;
     }
-    disposition.params.contains_key("filename") || part.ctype.params.contains_key("name")
+    disposition.params.contains_key("filename")
+        || part.ctype.params.contains_key("name")
+        || is_embedded_message(part)
+}
+
+/// MIME type of a whole message carried as one part of another.
+const EMBEDDED_MESSAGE: &str = "message/rfc822";
+
+/// Name given to an attached message that has neither a filename nor a Subject.
+const EMBEDDED_MESSAGE_FALLBACK_NAME: &str = "forwarded-message";
+
+/// Longest Subject, in characters, kept when naming an attached message, so the
+/// name stays within what a filesystem accepts when it is saved.
+const EMBEDDED_MESSAGE_NAME_MAX_CHARS: usize = 100;
+
+/// Whether a part is a whole message: what Outlook's and Apple Mail's
+/// "forward as attachment" produce, and how meeting invitations are passed on.
+///
+/// ⚠️ `mailparse` only parses `multipart/*` into subparts, so such a part has
+/// none: the message inside, and its own attachments, are visible only by
+/// parsing [`embedded_message_bytes`] separately.
+pub fn is_embedded_message(part: &mailparse::ParsedMail<'_>) -> bool {
+    part.ctype.mimetype.eq_ignore_ascii_case(EMBEDDED_MESSAGE)
+}
+
+/// The message a `message/rfc822` part carries, with its transfer encoding
+/// undone, ready for `mailparse::parse_mail`.
+///
+/// `None` for any other part, and for one whose body is not in the file (a
+/// `.partial.emlx` whose attachment Apple Mail has not fetched yet).
+pub fn embedded_message_bytes(part: &mailparse::ParsedMail<'_>) -> Option<Vec<u8>> {
+    if !is_embedded_message(part) {
+        return None;
+    }
+    let bytes = part.get_body_raw().ok()?;
+    (!bytes.iter().all(u8::is_ascii_whitespace)).then_some(bytes)
+}
+
+/// The filename of a part, decoded.
+///
+/// A part's declared `filename` (or `name`) wins. An attached message usually
+/// declares neither — Outlook writes a bare `Content-Disposition: attachment` —
+/// so it is named after its own Subject, the way Apple Mail shows it.
+/// `None` for a part that is neither named nor a message.
+pub fn part_file_name(part: &mailparse::ParsedMail<'_>) -> Option<String> {
+    let disposition = part.get_content_disposition();
+    if let Some(name) = disposition
+        .params
+        .get("filename")
+        .or_else(|| part.ctype.params.get("name"))
+    {
+        return Some(crate::message::decode_encoded_words(name));
+    }
+    if !is_embedded_message(part) {
+        return None;
+    }
+    let subject = embedded_message_bytes(part)
+        .and_then(|bytes| {
+            mailparse::parse_headers(&bytes)
+                .ok()
+                .and_then(|(headers, _)| headers.get_first_value("Subject"))
+        })
+        .unwrap_or_default();
+    Some(format!("{}.eml", embedded_message_stem(&subject)))
+}
+
+/// A Subject made safe to use as a filename stem.
+///
+/// Path separators would make the saved name lose everything before them, and
+/// control characters (folded header lines) have no place in a filename.
+fn embedded_message_stem(subject: &str) -> String {
+    let stem: String = subject
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .map(|ch| if ch == '/' || ch == '\\' { '_' } else { ch })
+        .take(EMBEDDED_MESSAGE_NAME_MAX_CHARS)
+        .collect();
+    let stem = stem.trim();
+    if stem.is_empty() {
+        EMBEDDED_MESSAGE_FALLBACK_NAME.to_string()
+    } else {
+        stem.to_string()
+    }
 }
 
 /// Whether a MIME type is a detached cryptographic signature.
@@ -311,17 +393,19 @@ fn is_detached_signature(mimetype: &str) -> bool {
 /// and `--has-attachment` cannot disagree about what a message contains.
 fn attachment_names(mail: &mailparse::ParsedMail<'_>, out: &mut Vec<String>) {
     if part_is_attachment(mail) {
-        let disposition = mail.get_content_disposition();
-        if let Some(name) = disposition
-            .params
-            .get("filename")
-            .or_else(|| mail.ctype.params.get("name"))
-        {
-            out.push(crate::message::decode_encoded_words(name).to_lowercase());
+        if let Some(name) = part_file_name(mail) {
+            out.push(name.to_lowercase());
         }
     }
     for subpart in &mail.subparts {
         attachment_names(subpart, out);
+    }
+    // The attachments of an attached message count too: a forwarded meeting
+    // invitation's `.ics` lives there.
+    if let Some(bytes) = embedded_message_bytes(mail) {
+        if let Ok(inner) = mailparse::parse_mail(&bytes) {
+            attachment_names(&inner, out);
+        }
     }
 }
 
@@ -743,6 +827,48 @@ mod tests {
         ));
         assert!(matches_attachment_name(&m, &["倫2026-001".to_string()]));
         assert!(matches_attachment_name(&m, &["山田".to_string()]));
+    }
+
+    /// An attached message with no filename, carrying its own attachment.
+    const FORWARDED_AS_ATTACHMENT: &str = concat!(
+        "Content-Type: multipart/mixed; boundary=outer\n\n",
+        "--outer\nContent-Type: text/plain\n\nbody\n",
+        "--outer\nContent-Type: message/rfc822\n",
+        "Content-Disposition: attachment\n\n",
+        "Subject: Meeting/invitation\n",
+        "Content-Type: multipart/mixed; boundary=inner\n\n",
+        "--inner\nContent-Type: text/plain\n\njoin\n",
+        "--inner\nContent-Type: application/octet-stream; name=\"Webex_meeting.ics\"\n",
+        "Content-Disposition: attachment; filename=\"Webex_meeting.ics\"\n\nBEGIN\n",
+        "--inner--\n",
+        "--outer--\n"
+    );
+
+    #[test]
+    fn an_attachment_inside_an_attached_message_is_matchable() {
+        let m = mail(FORWARDED_AS_ATTACHMENT);
+        assert!(matches_attachment_name(&m, &[".ics".to_string()]));
+    }
+
+    #[test]
+    fn an_attached_message_is_matchable_by_its_subject_without_separators() {
+        let m = mail(FORWARDED_AS_ATTACHMENT);
+        assert!(matches_attachment_name(
+            &m,
+            &["meeting_invitation.eml".to_string()]
+        ));
+    }
+
+    #[test]
+    fn an_attached_message_without_a_disposition_still_counts() {
+        let m = mail(concat!(
+            "Content-Type: multipart/mixed; boundary=b\n\n",
+            "--b\nContent-Type: text/plain\n\nbody\n",
+            "--b\nContent-Type: message/rfc822\n\n",
+            "Subject: hi\n\nbody\n",
+            "--b--\n"
+        ));
+        assert!(has_attachment(&m));
     }
 
     #[test]

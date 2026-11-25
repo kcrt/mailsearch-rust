@@ -34,6 +34,9 @@ const APPLE_CONTENT_LENGTH: &str = "X-Apple-Content-Length";
 /// as a sibling of the `Messages` directory the `.emlx` lives in.
 const SIDECAR_DIR: &str = "Attachments";
 
+/// Extension Apple Mail gives an attached message it saves into the sidecar.
+const SIDECAR_MESSAGE_EXTENSION: &str = ".eml";
+
 /// The directory `.emlx` files live in, whose sibling [`SIDECAR_DIR`] is.
 const MESSAGES_DIR: &str = "Messages";
 
@@ -228,12 +231,30 @@ fn collect_attachments(
         }
         return;
     }
+    // An attached message is listed itself (as `<Subject>.eml`), and then
+    // opened for its own attachments, which `mailparse` does not descend into.
+    // Those come from the bytes in the `.emlx`; when the message is still on the
+    // server, or only in the sidecar, only the `.eml` itself is listed.
+    if let Some(bytes) = crate::email::embedded_message_bytes(part) {
+        if let Ok(inner) = mailparse::parse_mail(&bytes) {
+            collect_attachment(part, with_payload, out);
+            collect_attachments(&inner, with_payload, out);
+            return;
+        }
+    }
+    collect_attachment(part, with_payload, out);
+}
+
+/// Record one leaf part if it is named, per [`crate::email::part_file_name`].
+fn collect_attachment(
+    part: &ParsedMail<'_>,
+    with_payload: bool,
+    out: &mut Vec<(Attachment, Option<Vec<u8>>)>,
+) {
     let disposition = part.get_content_disposition();
-    let name = disposition
-        .params
-        .get("filename")
-        .or_else(|| part.ctype.params.get("name"));
-    let Some(name) = name else { return };
+    let Some(name) = crate::email::part_file_name(part) else {
+        return;
+    };
 
     // Apple only writes this header on a part that was not in the message when
     // it was saved, so its presence rules the payload out of the `.emlx`; the
@@ -262,7 +283,7 @@ fn collect_attachments(
 
     out.push((
         Attachment {
-            name: decode_encoded_words(name),
+            name,
             mimetype: part.ctype.mimetype.clone(),
             size,
             inline: is_inline(part),
@@ -311,7 +332,22 @@ fn resolve_sidecar(
             continue;
         }
         let key = name_key(&attachment.name);
-        let Some(index) = files.iter().position(|file| file.key == key) else {
+        let by_name = files.iter().position(|file| file.key == key);
+        // An attached message without a filename is named after its Subject
+        // here, but Apple Mail saves it under a name of its own
+        // (`メールの添付ファイル.eml`), so it can only be matched as "an `.eml`".
+        let index = by_name.or_else(|| {
+            attachment
+                .mimetype
+                .eq_ignore_ascii_case("message/rfc822")
+                .then(|| {
+                    files.iter().position(|file| {
+                        file.key.to_lowercase().ends_with(SIDECAR_MESSAGE_EXTENSION)
+                    })
+                })
+                .flatten()
+        });
+        let Some(index) = index else {
             continue;
         };
         // Taken out of the pool so a second part of the same name matches the
@@ -356,12 +392,7 @@ fn sidecar_dir(message_path: &Path) -> Option<PathBuf> {
     // The rowid comes from `crate::index`, which already knows to strip
     // `.partial` — the very suffix that survives the download.
     let rowid = crate::index::rowid_from_path(message_path)?;
-    Some(
-        messages
-            .parent()?
-            .join(SIDECAR_DIR)
-            .join(rowid.to_string()),
-    )
+    Some(messages.parent()?.join(SIDECAR_DIR).join(rowid.to_string()))
 }
 
 /// One file found under a sidecar directory.
@@ -793,7 +824,11 @@ mod tests {
         use unicode_normalization::UnicodeNormalization;
         let composed = "アレルギーポータル_コラム②.docx";
         let decomposed: String = composed.nfd().collect();
-        assert_ne!(composed, decomposed.as_str(), "fixture is not testing anything");
+        assert_ne!(
+            composed,
+            decomposed.as_str(),
+            "fixture is not testing anything"
+        );
 
         let (_dir, message) = load_with_sidecar(
             &format!(
@@ -854,7 +889,10 @@ mod tests {
                 "X-Apple-Content-Length: 20\n\n",
                 "--b--\n"
             ),
-            &[("2", "image001.png", b"first"), ("10", "image001.png", b"second longer")],
+            &[
+                ("2", "image001.png", b"first"),
+                ("10", "image001.png", b"second longer"),
+            ],
         );
         let payloads = message.attachment_payloads();
         assert_eq!(payloads.len(), 2);
@@ -934,6 +972,98 @@ mod tests {
         ));
         assert_eq!(message.attachments().len(), 1);
         assert_eq!(message.attachments()[0].name, "deep.pdf");
+    }
+
+    /// Outlook's "forward as attachment" of a Webex invitation: the attached
+    /// message has `Content-Disposition: attachment` but no filename, and the
+    /// `.ics` sits inside it.
+    const FORWARDED_INVITATION: &str = concat!(
+        "Content-Type: multipart/mixed; boundary=outer\n\n",
+        "--outer\nContent-Type: text/plain\n\nsee the link in the attached mail\n",
+        "--outer\nContent-Type: message/rfc822\n",
+        "Content-Disposition: attachment;\n",
+        "\tcreation-date=\"Wed, 25 Nov 2026 01:19:48 GMT\"\n\n",
+        "From: messenger <messenger@example.com>\n",
+        "Subject: =?utf-8?B?V2ViZXgg44Of44O844OG44Kj44Oz44Kw5oub5b6F54q2?=\n",
+        "Content-Type: multipart/mixed; boundary=inner\n\n",
+        "--inner\nContent-Type: text/plain\n\njoin here\n",
+        "--inner\nContent-Type: application/octet-stream; name=\"Webex_meeting.ics\"\n",
+        "Content-Disposition: attachment; filename=\"Webex_meeting.ics\"\n\n",
+        "BEGIN:VCALENDAR\n",
+        "--inner--\n",
+        "--outer--\n"
+    );
+
+    #[test]
+    fn an_attached_message_without_a_filename_is_listed_by_its_subject() {
+        let (_dir, message) = load(FORWARDED_INVITATION);
+        let names: Vec<String> = message.attachments().into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Webex ミーティング招待状.eml", "Webex_meeting.ics"]);
+    }
+
+    #[test]
+    fn an_attached_message_is_saved_whole_and_its_attachments_too() {
+        let (_dir, message) = load(FORWARDED_INVITATION);
+        let payloads = message.attachment_payloads();
+        let eml = payloads[0].1.as_ref().unwrap();
+        assert!(String::from_utf8_lossy(eml).starts_with("From: messenger"));
+        assert_eq!(payloads[1].1.as_deref(), Some(&b"BEGIN:VCALENDAR\n"[..]));
+        assert!(payloads.iter().all(|(a, _)| !a.inline));
+    }
+
+    #[test]
+    fn an_attached_message_without_a_subject_gets_a_fallback_name() {
+        let (_dir, message) = load(concat!(
+            "Content-Type: multipart/mixed; boundary=b\n\n",
+            "--b\nContent-Type: text/plain\n\nbody\n",
+            "--b\nContent-Type: message/rfc822\n\n",
+            "From: a@example.com\n\nno subject here\n",
+            "--b--\n"
+        ));
+        assert_eq!(message.attachments()[0].name, "forwarded-message.eml");
+    }
+
+    #[test]
+    fn a_named_attached_message_keeps_its_own_name() {
+        let (_dir, message) = load(concat!(
+            "Content-Type: multipart/mixed; boundary=b\n\n",
+            "--b\nContent-Type: text/plain\n\nbody\n",
+            "--b\nContent-Type: message/rfc822; name=\"original.eml\"\n",
+            "Content-Disposition: attachment; filename=\"original.eml\"\n\n",
+            "Subject: something else\n\nbody\n",
+            "--b--\n"
+        ));
+        assert_eq!(message.attachments()[0].name, "original.eml");
+    }
+
+    #[test]
+    fn an_attached_message_in_the_sidecar_is_found_under_apples_name() {
+        let root = tempfile::tempdir().unwrap();
+        let messages = root.path().join("Messages");
+        std::fs::create_dir_all(&messages).unwrap();
+        let path = write_emlx(
+            &messages,
+            "123.partial.emlx",
+            concat!(
+                "Content-Type: multipart/mixed; boundary=b\n\n",
+                "--b\nContent-Type: text/plain\n\nbody\n",
+                "--b\nContent-Type: message/rfc822\n",
+                "Content-Disposition: attachment\n",
+                "X-Apple-Content-Length: 4000\n\n\n",
+                "--b--\n"
+            ),
+        );
+        let part = root.path().join("Attachments/123/2");
+        std::fs::create_dir_all(&part).unwrap();
+        std::fs::write(
+            part.join("メールの添付ファイル.eml"),
+            "Subject: x\n\nbody\n",
+        )
+        .unwrap();
+
+        let attachments = Message::load(&path).unwrap().attachments();
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0].source, AttachmentSource::Sidecar);
     }
 
     #[test]

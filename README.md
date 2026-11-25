@@ -318,6 +318,17 @@ exactly like an attachment and are excluded:
   messages returned over 90 days. `application/pkcs7-mime` is *not* excluded: it
   wraps the real message and can carry genuine attachments.
 
+One kind of part is included although it carries no filename: an **attached
+message** (`message/rfc822`), which "forward as attachment" and bounce notices
+produce. Outlook declares it `Content-Disposition: attachment` with no filename,
+so it is named after its own Subject (`<Subject>.eml`, or
+`forwarded-message.eml` without one). The parser does not descend into such a
+part, so it is opened separately and **its own attachments are listed and
+matched too**: a Webex invitation forwarded this way carries its `.ics` there,
+and `--attachment-name .ics` finds it. When the attached message is not in the
+`.emlx` (still on the server, or only in the sidecar as Apple Mail's
+`メールの添付ファイル.eml`), only the `.eml` itself is listed.
+
 ### Machine-readable output
 
 `--json` emits the full metadata for each result. `--tsv` emits the same
