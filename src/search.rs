@@ -71,37 +71,7 @@ pub fn find_emlx_files(
     spinner.set_message("Searching for .emlx files...");
     spinner.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    // The walk itself makes no stat calls: `file_type()` and the extension check
-    // both come from the directory read. Excluding directories keeps them out of
-    // the mtime stat below; note this must not be `is_file()`, which would also
-    // reject symlinks, since `follow_links` is off and a symlinked message should
-    // still be searched.
-    let mut mailbox_found = false;
-    let mut skipped: BTreeSet<String> = BTreeSet::new();
-    let candidates: Vec<PathBuf> = WalkDir::new(mail_root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|entry| {
-            if mailboxes.is_empty()
-                || !entry.file_type().is_dir()
-                || !is_message_store(entry.path())
-            {
-                return true;
-            }
-            let label = mailbox_label(entry.path());
-            let wanted = mailboxes.contains(&fold_label(&label));
-            if wanted {
-                mailbox_found = true;
-            } else {
-                skipped.insert(label);
-            }
-            wanted
-        })
-        .filter_map(|e| e.ok())
-        .filter(|entry| !entry.file_type().is_dir())
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "emlx"))
-        .map(|entry| entry.path().to_path_buf())
-        .collect();
+    let (candidates, unknown_mailbox) = walk_emlx_files(mail_root, mailboxes);
     // Counted before narrowing: this is what tells "no mail directory / no Full
     // Disk Access" apart from "the filters matched nothing", and the index must
     // not be able to turn the former diagnostic on.
@@ -130,26 +100,7 @@ pub fn find_emlx_files(
                 "Checking dates of {} .emlx files...",
                 candidates.len()
             ));
-            // One stat per file, so do them in parallel. `par_iter` on a `Vec`
-            // preserves order, keeping the walk order (and thus `--limit`)
-            // deterministic.
-            candidates
-                .into_par_iter()
-                .filter_map(|path| {
-                    // `path.metadata()` follows symlinks, unlike walkdir's
-                    // `DirEntry::metadata()`, which would report the link's own
-                    // mtime and could wrongly exclude a linked message. Both cost
-                    // the same single stat.
-                    match path.metadata().and_then(|m| m.modified()).map(to_epoch) {
-                        Ok(Some(mtime)) => {
-                            (mtime >= window.mtime_cutoff).then_some((path, Some(mtime)))
-                        }
-                        // Metadata unreadable: keep the file and let the Date
-                        // header decide rather than dropping mail silently.
-                        Ok(None) | Err(_) => Some((path, None)),
-                    }
-                })
-                .collect()
+            drop_older_than(candidates, window.mtime_cutoff)
         }
     };
 
@@ -166,13 +117,76 @@ pub fn find_emlx_files(
     };
     spinner.finish_with_message(message);
 
-    let unknown_mailbox =
-        (!mailboxes.is_empty() && !mailbox_found).then_some(UnknownMailbox { available: skipped });
     FileScan {
         files,
         total_seen,
         unknown_mailbox,
     }
+}
+
+/// Every `.emlx` file under `mail_root`, skipping the message stores of mailboxes
+/// that `mailboxes` does not name, plus a report when it names none that exists.
+fn walk_emlx_files(
+    mail_root: &Path,
+    mailboxes: &[String],
+) -> (Vec<PathBuf>, Option<UnknownMailbox>) {
+    // The walk itself makes no stat calls: `file_type()` and the extension check
+    // both come from the directory read. Excluding directories keeps them out of
+    // the mtime stat below; note this must not be `is_file()`, which would also
+    // reject symlinks, since `follow_links` is off and a symlinked message should
+    // still be searched.
+    let mut mailbox_found = false;
+    let mut skipped: BTreeSet<String> = BTreeSet::new();
+    let files: Vec<PathBuf> = WalkDir::new(mail_root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if mailboxes.is_empty()
+                || !entry.file_type().is_dir()
+                || !is_message_store(entry.path())
+            {
+                return true;
+            }
+            let label = mailbox_label(entry.path());
+            let wanted = mailboxes.contains(&fold_label(&label));
+            if wanted {
+                mailbox_found = true;
+            } else {
+                skipped.insert(label);
+            }
+            wanted
+        })
+        .filter_map(|e| e.ok())
+        .filter(|entry| !entry.file_type().is_dir())
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "emlx"))
+        .map(|entry| entry.path().to_path_buf())
+        .collect();
+
+    let unknown_mailbox =
+        (!mailboxes.is_empty() && !mailbox_found).then_some(UnknownMailbox { available: skipped });
+    (files, unknown_mailbox)
+}
+
+/// Drop the files whose mtime predates `mtime_cutoff`, pairing the rest with it.
+fn drop_older_than(files: Vec<PathBuf>, mtime_cutoff: i64) -> Vec<(PathBuf, Option<i64>)> {
+    // One stat per file, so do them in parallel. `par_iter` on a `Vec`
+    // preserves order, keeping the walk order (and thus `--limit`)
+    // deterministic.
+    files
+        .into_par_iter()
+        .filter_map(|path| {
+            // `path.metadata()` follows symlinks, unlike walkdir's
+            // `DirEntry::metadata()`, which would report the link's own
+            // mtime and could wrongly exclude a linked message. Both cost
+            // the same single stat.
+            match path.metadata().and_then(|m| m.modified()).map(to_epoch) {
+                Ok(Some(mtime)) => (mtime >= mtime_cutoff).then_some((path, Some(mtime))),
+                // Metadata unreadable: keep the file and let the Date
+                // header decide rather than dropping mail silently.
+                Ok(None) | Err(_) => Some((path, None)),
+            }
+        })
+        .collect()
 }
 
 /// Collects results while collapsing copies of the same message.
