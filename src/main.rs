@@ -33,9 +33,7 @@ fn expand_mail_root_path(mail_root: PathBuf) -> Result<PathBuf> {
     // Expand tilde in path
     let mut expanded = if mail_root.starts_with("~") {
         let home = env::var("HOME").context("Could not determine HOME environment variable")?;
-        let rest = mail_root
-            .strip_prefix("~")
-            .unwrap_or(mail_root.as_path());
+        let rest = mail_root.strip_prefix("~").unwrap_or(mail_root.as_path());
         PathBuf::from(home).join(rest)
     } else {
         mail_root
@@ -140,7 +138,11 @@ fn run_command(command: &Command) -> Result<()> {
                 // scroll away and the total is the part worth reading.
                 if args.target.targets.len() > 1 {
                     let total: usize = reports.iter().map(|r| r.attachments.len()).sum();
-                    let verb = if args.save.is_some() { "saved" } else { "listed" };
+                    let verb = if args.save.is_some() {
+                        "saved"
+                    } else {
+                        "listed"
+                    };
                     println!("\n{verb}: {total}");
                 }
             }
@@ -226,7 +228,9 @@ fn main() -> Result<()> {
     );
     if outcome.total_seen == 0 {
         eprintln!("\nError: No .emlx files found in the Mail directory.");
-        eprintln!("\nPlease ensure that the Mail directory is correct and accessible from this tool.");
+        eprintln!(
+            "\nPlease ensure that the Mail directory is correct and accessible from this tool."
+        );
         eprintln!("\n    Directory: {}", config.mail_root.display());
         std::process::exit(1);
     }

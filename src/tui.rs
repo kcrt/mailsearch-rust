@@ -91,9 +91,8 @@ impl App {
         };
 
         let mut sorted: Vec<usize> = base_indices;
-        sorted.sort_by(|&a, &b| {
-            compare_results(&self.results[a], &self.results[b], self.sort_mode)
-        });
+        sorted
+            .sort_by(|&a, &b| compare_results(&self.results[a], &self.results[b], self.sort_mode));
 
         self.sorted_indices = Some(sorted);
     }
@@ -115,7 +114,9 @@ impl App {
         if let Some(ref sorted) = self.sorted_indices {
             sorted.len()
         } else {
-            self.filtered_indices.as_ref().map_or(self.results.len(), |v| v.len())
+            self.filtered_indices
+                .as_ref()
+                .map_or(self.results.len(), |v| v.len())
         }
     }
 
@@ -325,10 +326,7 @@ fn draw_ui(f: &mut Frame, app: &App) {
     let bottom_chunks = Layout::default()
         .direction(Direction::Vertical)
         .margin(0)
-        .constraints([
-            Constraint::Min(1),
-            Constraint::Length(help_height),
-        ].as_ref())
+        .constraints([Constraint::Min(1), Constraint::Length(help_height)].as_ref())
         .split(chunks[1]);
 
     // Get visible results based on filter and sort
@@ -362,9 +360,20 @@ fn draw_ui(f: &mut Frame, app: &App) {
     };
 
     let title = if let Some(ref indices) = app.filtered_indices {
-        format!(" Results for: {} ({} filtered: {}){} ", app.query, app.results.len(), indices.len(), sort_indicator)
+        format!(
+            " Results for: {} ({} filtered: {}){} ",
+            app.query,
+            app.results.len(),
+            indices.len(),
+            sort_indicator
+        )
     } else {
-        format!(" Results for: {} ({}){} ", app.query, app.results.len(), sort_indicator)
+        format!(
+            " Results for: {} ({}){} ",
+            app.query,
+            app.results.len(),
+            sort_indicator
+        )
     };
 
     let list = List::new(items)
@@ -380,17 +389,18 @@ fn draw_ui(f: &mut Frame, app: &App) {
                 .add_modifier(Modifier::BOLD),
         );
 
-    f.render_stateful_widget(list, chunks[0], &mut ratatui::widgets::ListState::default().with_selected(Some(app.selected)));
+    f.render_stateful_widget(
+        list,
+        chunks[0],
+        &mut ratatui::widgets::ListState::default().with_selected(Some(app.selected)),
+    );
 
     // Content preview
     let content = if let Some(result) = app.selected_result() {
         // Format metadata header
         let mut metadata = format!(
             "From: {}\nDate: {}\nSubject: {}\nMailbox: {}",
-            result.from_addr,
-            result.date_str,
-            result.subject,
-            result.mailbox
+            result.from_addr, result.date_str, result.subject, result.mailbox
         );
 
         // Add To if present
@@ -427,13 +437,33 @@ fn draw_ui(f: &mut Frame, app: &App) {
     let help_text = if app.filter_mode {
         vec![
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " / ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" Filter "),
-                Span::styled(" Esc ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " Esc ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" Cancel "),
-                Span::styled(" Enter ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " Enter ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" Apply "),
-                Span::styled(" Ctrl+U ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " Ctrl+U ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" Clear "),
             ]),
             Line::from(vec![
@@ -442,22 +472,50 @@ fn draw_ui(f: &mut Frame, app: &App) {
             ]),
         ]
     } else {
-        vec![
-            Line::from(vec![
-                Span::styled(" ↑↓ ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw(" Navigate "),
-                Span::styled(" s ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw(" Sort "),
-                Span::styled(" Space ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw(" QuickLook "),
-                Span::styled(" Enter ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw(" Open "),
-                Span::styled(" / ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw(" Filter "),
-                Span::styled(" q ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw(" Quit "),
-            ]),
-        ]
+        vec![Line::from(vec![
+            Span::styled(
+                " ↑↓ ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" Navigate "),
+            Span::styled(
+                " s ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" Sort "),
+            Span::styled(
+                " Space ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" QuickLook "),
+            Span::styled(
+                " Enter ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" Open "),
+            Span::styled(
+                " / ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" Filter "),
+            Span::styled(
+                " q ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" Quit "),
+        ])]
     };
 
     let help_paragraph = Paragraph::new(help_text)
@@ -478,13 +536,15 @@ fn with_terminal_suspended<R>(
         terminal.backend_mut(),
         LeaveAlternateScreen,
         DisableMouseCapture
-    ).unwrap();
+    )
+    .unwrap();
     let result = f();
     execute!(
         terminal.backend_mut(),
         EnterAlternateScreen,
         EnableMouseCapture
-    ).unwrap();
+    )
+    .unwrap();
     enable_raw_mode().unwrap();
     terminal.flush().unwrap();
     result

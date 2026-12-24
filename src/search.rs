@@ -291,7 +291,9 @@ mod tests {
 
     /// Create an `.emlx`-shaped file carrying `message_id`, for dedupe tests.
     fn write_message(dir: &Path, name: &str, message_id: &str) {
-        let raw = emlx(&format!("Subject: test\nMessage-ID: <{message_id}>\n\nbody\n"));
+        let raw = emlx(&format!(
+            "Subject: test\nMessage-ID: <{message_id}>\n\nbody\n"
+        ));
         std::fs::write(dir.join(name), raw).unwrap();
     }
 
@@ -454,7 +456,11 @@ mod tests {
             .iter()
             .find(|(path, _)| path.file_name().unwrap() == "linked.emlx")
             .expect("symlinked .emlx should be a candidate");
-        assert_eq!(linked.1, Some(3_000_000), "mtime should come from the target");
+        assert_eq!(
+            linked.1,
+            Some(3_000_000),
+            "mtime should come from the target"
+        );
     }
 
     #[test]
@@ -487,9 +493,16 @@ mod tests {
 
         // No window: found.
         assert_eq!(
-            search_messages(dir.path(), &groups, &Filters::default(), usize::MAX, None, false)
-                .results
-                .len(),
+            search_messages(
+                dir.path(),
+                &groups,
+                &Filters::default(),
+                usize::MAX,
+                None,
+                false
+            )
+            .results
+            .len(),
             1
         );
 
@@ -499,9 +512,16 @@ mod tests {
             mtime_cutoff: 1_700_000_000,
         };
         assert_eq!(
-            search_messages(dir.path(), &groups, &Filters::default(), usize::MAX, Some(covering), false)
-                .results
-                .len(),
+            search_messages(
+                dir.path(),
+                &groups,
+                &Filters::default(),
+                usize::MAX,
+                Some(covering),
+                false
+            )
+            .results
+            .len(),
             1
         );
 
@@ -511,16 +531,28 @@ mod tests {
             date_cutoff: 1_775_000_000, // 2026-03-31
             mtime_cutoff: 1_700_000_000,
         };
-        let scan = search_messages(dir.path(), &groups, &Filters::default(), usize::MAX, Some(date_only), false);
+        let scan = search_messages(
+            dir.path(),
+            &groups,
+            &Filters::default(),
+            usize::MAX,
+            Some(date_only),
+            false,
+        );
         assert!(scan.results.is_empty());
         assert_eq!(scan.total_seen, 1);
 
         // A non-matching query is still a non-match inside the window.
         let other = crate::email::parse_query_groups("unrelated", &[]);
-        assert!(
-            search_messages(dir.path(), &other, &Filters::default(), usize::MAX, Some(covering), false)
-                .results
-                .is_empty()
-        );
+        assert!(search_messages(
+            dir.path(),
+            &other,
+            &Filters::default(),
+            usize::MAX,
+            Some(covering),
+            false
+        )
+        .results
+        .is_empty());
     }
 }

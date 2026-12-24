@@ -1,8 +1,8 @@
 //! Configuration and CLI argument parsing.
 
-pub use clap::Parser;
 use crate::models::{Filters, DEFAULT_LIMIT, DEFAULT_MAIL_ROOT};
 use crate::sort::SortMode;
+pub use clap::Parser;
 use std::path::PathBuf;
 
 /// The whole command line: a search by default, or one of the subcommands.
@@ -307,12 +307,18 @@ mod tests {
     #[test]
     fn bare_words_are_one_and_query() {
         // The unquoted form used to be rejected outright.
-        assert_eq!(parse(&["オボムコイド", "鶏卵"]).query_string(), "オボムコイド 鶏卵");
+        assert_eq!(
+            parse(&["オボムコイド", "鶏卵"]).query_string(),
+            "オボムコイド 鶏卵"
+        );
     }
 
     #[test]
     fn a_quoted_query_is_unchanged() {
-        assert_eq!(parse(&["オボムコイド 鶏卵"]).query_string(), "オボムコイド 鶏卵");
+        assert_eq!(
+            parse(&["オボムコイド 鶏卵"]).query_string(),
+            "オボムコイド 鶏卵"
+        );
     }
 
     #[test]
@@ -407,7 +413,10 @@ mod tests {
 
     #[test]
     fn display_query_of_a_plain_query_is_the_query() {
-        assert_eq!(parse(&["オボムコイド", "鶏卵"]).display_query(), "オボムコイド 鶏卵");
+        assert_eq!(
+            parse(&["オボムコイド", "鶏卵"]).display_query(),
+            "オボムコイド 鶏卵"
+        );
     }
 
     #[test]
@@ -432,9 +441,7 @@ mod tests {
 
     #[test]
     fn this_week_and_days_conflict() {
-        assert!(
-            try_parse(&["query", "--this-week", "--days", "3"]).is_err()
-        );
+        assert!(try_parse(&["query", "--this-week", "--days", "3"]).is_err());
     }
 
     #[test]

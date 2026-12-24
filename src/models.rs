@@ -87,7 +87,7 @@ pub fn normalise_message_id(value: &str) -> String {
 pub const DEFAULT_MAIL_ROOT: &str = "Library/Mail/V10";
 
 // Constants
-pub const DEFAULT_LIMIT: usize = usize::MAX;  // Unlimited by default
+pub const DEFAULT_LIMIT: usize = usize::MAX; // Unlimited by default
 pub const DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 pub const NO_SUBJECT: &str = "(No Subject)";
 pub const UNKNOWN_SENDER: &str = "Unknown";
