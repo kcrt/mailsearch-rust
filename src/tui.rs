@@ -215,17 +215,10 @@ fn parse_filter(input: &str) -> Vec<FilterType> {
     let mut current_token = String::new();
 
     while let Some(c) = chars.next() {
-        if c.is_whitespace() && current_token.is_empty() {
-            continue;
-        }
-
         if c.is_whitespace() {
-            if !current_token.is_empty() {
-                if let Some(filter) = parse_single_filter(&current_token) {
-                    filters.push(filter);
-                }
-                current_token.clear();
-            }
+            // An empty token (repeated spaces) parses to nothing.
+            filters.extend(parse_single_filter(&current_token));
+            current_token.clear();
         } else if c == '"' {
             // Handle quoted strings
             let mut quoted = String::new();
@@ -241,12 +234,7 @@ fn parse_filter(input: &str) -> Vec<FilterType> {
         }
     }
 
-    if !current_token.is_empty() {
-        if let Some(filter) = parse_single_filter(&current_token) {
-            filters.push(filter);
-        }
-    }
-
+    filters.extend(parse_single_filter(&current_token));
     filters
 }
 
@@ -273,27 +261,19 @@ fn parse_single_filter(token: &str) -> Option<FilterType> {
     }
 }
 
+fn contains_ignore_case(text: &str, pattern: &str) -> bool {
+    text.to_lowercase().contains(&pattern.to_lowercase())
+}
+
 /// Check if a search result matches a filter.
 fn match_filter(filter: &FilterType, result: &SearchResult) -> bool {
     match filter {
-        FilterType::From(pattern) => result
-            .from_addr
-            .to_lowercase()
-            .contains(&pattern.to_lowercase()),
-        FilterType::To(pattern) => result
-            .to_addr
-            .to_lowercase()
-            .contains(&pattern.to_lowercase()),
-        FilterType::Subject(pattern) => result
-            .subject
-            .to_lowercase()
-            .contains(&pattern.to_lowercase()),
-        FilterType::All(pattern) => {
-            let pattern_lower = pattern.to_lowercase();
-            result.from_addr.to_lowercase().contains(&pattern_lower)
-                || result.subject.to_lowercase().contains(&pattern_lower)
-                || result.content.to_lowercase().contains(&pattern_lower)
-        }
+        FilterType::From(pattern) => contains_ignore_case(&result.from_addr, pattern),
+        FilterType::To(pattern) => contains_ignore_case(&result.to_addr, pattern),
+        FilterType::Subject(pattern) => contains_ignore_case(&result.subject, pattern),
+        FilterType::All(pattern) => [&result.from_addr, &result.subject, &result.content]
+            .iter()
+            .any(|text| contains_ignore_case(text, pattern)),
         FilterType::After(date) => result_date(result).is_some_and(|d| d >= *date),
         FilterType::Before(date) => result_date(result).is_some_and(|d| d <= *date),
     }
@@ -461,25 +441,23 @@ fn draw_ui(f: &mut Frame, app: &App) {
     f.render_widget(help_paragraph, bottom_chunks[1]);
 }
 
+fn enter_screen(out: &mut impl io::Write) -> io::Result<()> {
+    execute!(out, EnterAlternateScreen, EnableMouseCapture)
+}
+
+fn leave_screen(out: &mut impl io::Write) -> io::Result<()> {
+    execute!(out, LeaveAlternateScreen, DisableMouseCapture)
+}
+
 /// Helper to temporarily suspend terminal mode for external commands.
 fn with_terminal_suspended<R>(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     f: impl FnOnce() -> R,
 ) -> R {
     disable_raw_mode().unwrap();
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )
-    .unwrap();
+    leave_screen(terminal.backend_mut()).unwrap();
     let result = f();
-    execute!(
-        terminal.backend_mut(),
-        EnterAlternateScreen,
-        EnableMouseCapture
-    )
-    .unwrap();
+    enter_screen(terminal.backend_mut()).unwrap();
     enable_raw_mode().unwrap();
     terminal.flush().unwrap();
     result
@@ -561,7 +539,7 @@ pub fn run_tui(
     // Setup terminal
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    enter_screen(&mut stdout)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -589,11 +567,7 @@ pub fn run_tui(
 
     // Restore terminal
     disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
+    leave_screen(terminal.backend_mut())?;
     terminal.show_cursor()?;
 
     Ok(())
