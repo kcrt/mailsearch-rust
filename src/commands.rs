@@ -17,7 +17,7 @@
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-use crate::message::{strip_quote, Attachment, AttachmentSource, Message};
+use crate::message::{strip_quote, Attachment, AttachmentEntry, AttachmentSource, Message};
 use crate::models::{normalise_message_id, Filters};
 use crate::search::search_messages;
 
@@ -173,7 +173,7 @@ pub fn attachments(
 
     // Listing never decodes: a message with a 30 MB attachment should report its
     // name instantly.
-    let entries: Vec<(Attachment, Option<Vec<u8>>)> = match save_to {
+    let entries: Vec<AttachmentEntry> = match save_to {
         None => message
             .attachments()
             .into_iter()

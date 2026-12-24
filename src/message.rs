@@ -88,6 +88,10 @@ pub struct Attachment {
     pub source: AttachmentSource,
 }
 
+/// An attachment paired with its decoded bytes, where they were asked for and
+/// are on disk.
+pub type AttachmentEntry = (Attachment, Option<Vec<u8>>);
+
 /// A single message read from an `.emlx` file.
 pub struct Message {
     pub path: PathBuf,
@@ -155,7 +159,7 @@ impl Message {
     ///
     /// Separate from [`Message::attachments`] because decoding is what costs:
     /// listing a message with a 30 MB attachment should not decode it.
-    pub fn attachment_payloads(&self) -> Vec<(Attachment, Option<Vec<u8>>)> {
+    pub fn attachment_payloads(&self) -> Vec<AttachmentEntry> {
         let mut out = Vec::new();
         collect_attachments(&self.parsed(), true, &mut out);
         resolve_sidecar(&self.path, &mut out, true);
@@ -195,11 +199,7 @@ impl Message {
 ///
 /// `with_payload` decides whether each part's content is decoded as well; see
 /// [`Message::attachment_payloads`].
-fn collect_attachments(
-    part: &ParsedMail<'_>,
-    with_payload: bool,
-    out: &mut Vec<(Attachment, Option<Vec<u8>>)>,
-) {
+fn collect_attachments(part: &ParsedMail<'_>, with_payload: bool, out: &mut Vec<AttachmentEntry>) {
     if is_multipart(part) {
         for subpart in &part.subparts {
             collect_attachments(subpart, with_payload, out);
@@ -210,22 +210,16 @@ fn collect_attachments(
     // opened for its own attachments, which `mailparse` does not descend into.
     // Those come from the bytes in the `.emlx`; when the message is still on the
     // server, or only in the sidecar, only the `.eml` itself is listed.
+    collect_attachment(part, with_payload, out);
     if let Some(bytes) = embedded_message_bytes(part) {
         if let Ok(inner) = mailparse::parse_mail(&bytes) {
-            collect_attachment(part, with_payload, out);
             collect_attachments(&inner, with_payload, out);
-            return;
         }
     }
-    collect_attachment(part, with_payload, out);
 }
 
 /// Record one leaf part if it is named, per [`part_file_name`].
-fn collect_attachment(
-    part: &ParsedMail<'_>,
-    with_payload: bool,
-    out: &mut Vec<(Attachment, Option<Vec<u8>>)>,
-) {
+fn collect_attachment(part: &ParsedMail<'_>, with_payload: bool, out: &mut Vec<AttachmentEntry>) {
     let disposition = part.get_content_disposition();
     let Some(name) = part_file_name(part) else {
         return;
@@ -284,11 +278,7 @@ fn collect_attachment(
 ///
 /// Costs nothing for a message that has everything inside it: without a part on
 /// the server there is no directory to read.
-fn resolve_sidecar(
-    message_path: &Path,
-    entries: &mut [(Attachment, Option<Vec<u8>>)],
-    with_payload: bool,
-) {
+fn resolve_sidecar(message_path: &Path, entries: &mut [AttachmentEntry], with_payload: bool) {
     if !entries
         .iter()
         .any(|(attachment, _)| attachment.source == AttachmentSource::Server)
