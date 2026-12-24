@@ -1245,11 +1245,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_plain_text() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            // Skip if fixture doesn't exist (e.g., in CI without fixtures)
-            return;
-        }
-
         let result = scan(&path, "rust programming");
         assert!(result.is_some());
 
@@ -1269,10 +1264,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_html() {
         let path = fixture_path("html_email.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "invoice receipt");
         assert!(result.is_some());
 
@@ -1287,10 +1278,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_multipart() {
         let path = fixture_path("multipart_email.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "project update");
         assert!(result.is_some());
 
@@ -1302,10 +1289,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_no_subject() {
         let path = fixture_path("no_subject.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "without");
         assert!(result.is_some());
 
@@ -1317,10 +1300,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_no_match() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "nonexistent query xyz");
         assert!(result.is_none());
     }
@@ -1331,10 +1310,6 @@ mod tests {
         // not, so a message could only be found by words it happened to repeat in
         // its text. An address that appears solely in `From:` must match.
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let body = {
             let bytes = std::fs::read(&path).unwrap();
             let start = bytes.iter().position(|&b| b == b'\n').unwrap() + 1;
@@ -1356,10 +1331,6 @@ mod tests {
         // Terms are matched per-part, so this only works if a group is allowed to
         // draw one term from the headers and another from the body.
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         assert!(scan(&path, "sender@example.com plain text").is_some());
         assert!(scan(&path, "sender@example.com nonexistentxyz").is_none());
     }
@@ -1385,10 +1356,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_malformed() {
         let path = fixture_path("malformed.emlx");
-        if !path.exists() {
-            return;
-        }
-
         // Should handle gracefully without panicking
         let _result = scan(&path, "any");
         // May return None or handle error gracefully
@@ -1405,10 +1372,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_case_insensitive_match() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         // Query in different case
         let result = scan(&path, "RUST PROGRAMMING");
         assert!(result.is_some());
@@ -1419,10 +1382,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_records_message_id() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "rust programming").unwrap();
         // Angle brackets are preserved, matching the header and what Python's
         // `msg["message-id"]` returns.
@@ -1435,10 +1394,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_without_message_id() {
         let path = fixture_path("no_subject.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "without").unwrap();
         assert_eq!(result.message_id, None);
     }
@@ -1460,10 +1415,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_records_timestamp() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let result = scan(&path, "rust programming").unwrap();
         assert_eq!(result.timestamp, Some(utc_ts("2026-01-20T10:30:00Z")));
         assert_eq!(result.date_str, "2026-01-20 10:30");
@@ -1472,10 +1423,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_cutoff_after_message_rejects() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         // Fixture is dated 2026-01-20; a February cutoff must exclude it.
         let cutoff = utc_ts("2026-02-01T00:00:00Z");
         assert!(scan_with(&path, "rust programming", None, Some(cutoff)).is_none());
@@ -1484,10 +1431,6 @@ mod tests {
     #[test]
     fn test_process_emlx_file_cutoff_before_message_accepts() {
         let path = fixture_path("plain_text.emlx");
-        if !path.exists() {
-            return;
-        }
-
         let cutoff = utc_ts("2025-01-01T00:00:00Z");
         assert!(scan_with(&path, "rust programming", None, Some(cutoff)).is_some());
     }
