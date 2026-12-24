@@ -72,6 +72,13 @@ pub struct Filters {
     /// because a reply quoting the id in its body must not count as the message.
     /// Checked before the body is extracted, so a lookup reads headers only.
     pub message_id: Option<String>,
+    /// Mailbox labels to search, folded by [`crate::mailbox::fold_label`]; a
+    /// message passes when its [`crate::mailbox::mailbox_label`] is **any** of
+    /// them. Empty = every mailbox.
+    ///
+    /// Applied while walking the Mail directory rather than per message, so
+    /// the other mailboxes are never even listed.
+    pub mailboxes: Vec<String>,
 }
 
 /// A `Message-ID` without its angle brackets, so `<a@b>` and `a@b` compare equal.

@@ -2,12 +2,13 @@
 
 use crate::email::{process_emlx_file, Criteria};
 use crate::index::{rowid_from_path, Candidates};
+use crate::mailbox::{fold_label, is_message_store, mailbox_label};
 use crate::models::Filters;
 use crate::models::SearchResult;
 use crate::timewindow::Window;
 use indicatif::{ParallelProgressIterator, ProgressBar, ProgressIterator, ProgressStyle};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
@@ -20,6 +21,14 @@ pub struct FileScan {
     /// How many `.emlx` files the walk saw, before any date filtering. Lets the
     /// caller distinguish "no mail at all" from "no mail in the requested window".
     pub total_seen: usize,
+    /// Set when a mailbox filter was given and no mailbox has that name.
+    pub unknown_mailbox: Option<UnknownMailbox>,
+}
+
+/// A mailbox filter that named nothing: the labels that do exist. Empty when
+/// there is no mail at all (or no Full Disk Access).
+pub struct UnknownMailbox {
+    pub available: BTreeSet<String>,
 }
 
 /// Convert a file timestamp to epoch seconds.
@@ -42,10 +51,15 @@ fn to_epoch(time: SystemTime) -> Option<i64> {
 /// removes candidates and never changes what a kept file matches, so `None`
 /// here — a missing or unreadable index — costs speed and nothing else. See
 /// [`crate::index`].
+///
+/// When `mailboxes` (folded labels) is not empty, the walk does not enter the
+/// message store of any other mailbox, so searching one small mailbox does not
+/// pay for listing the rest.
 pub fn find_emlx_files(
     mail_root: &Path,
     window: Option<Window>,
     narrow: Option<&Candidates>,
+    mailboxes: &[String],
 ) -> FileScan {
     let spinner = ProgressBar::new_spinner();
     spinner.set_style(
@@ -62,9 +76,27 @@ pub fn find_emlx_files(
     // the mtime stat below; note this must not be `is_file()`, which would also
     // reject symlinks, since `follow_links` is off and a symlinked message should
     // still be searched.
+    let mut mailbox_found = false;
+    let mut skipped: BTreeSet<String> = BTreeSet::new();
     let candidates: Vec<PathBuf> = WalkDir::new(mail_root)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|entry| {
+            if mailboxes.is_empty()
+                || !entry.file_type().is_dir()
+                || !is_message_store(entry.path())
+            {
+                return true;
+            }
+            let label = mailbox_label(entry.path());
+            let wanted = mailboxes.contains(&fold_label(&label));
+            if wanted {
+                mailbox_found = true;
+            } else {
+                skipped.insert(label);
+            }
+            wanted
+        })
         .filter_map(|e| e.ok())
         .filter(|entry| !entry.file_type().is_dir())
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "emlx"))
@@ -134,7 +166,13 @@ pub fn find_emlx_files(
     };
     spinner.finish_with_message(message);
 
-    FileScan { files, total_seen }
+    let unknown_mailbox =
+        (!mailboxes.is_empty() && !mailbox_found).then_some(UnknownMailbox { available: skipped });
+    FileScan {
+        files,
+        total_seen,
+        unknown_mailbox,
+    }
 }
 
 /// Collects results while collapsing copies of the same message.
@@ -200,6 +238,8 @@ pub struct SearchOutcome {
     pub results: Vec<SearchResult>,
     /// How many `.emlx` files existed before any date filtering.
     pub total_seen: usize,
+    /// See [`FileScan::unknown_mailbox`].
+    pub unknown_mailbox: Option<UnknownMailbox>,
 }
 
 /// Search for messages matching the query, optionally restricted to a date window.
@@ -218,7 +258,7 @@ pub fn search_messages(
     let narrow = use_index
         .then(|| Candidates::load(mail_root, filters))
         .flatten();
-    let scan = find_emlx_files(mail_root, window, narrow.as_ref());
+    let scan = find_emlx_files(mail_root, window, narrow.as_ref(), &filters.mailboxes);
     let criteria = Criteria {
         groups,
         date_cutoff: window.map(|w| w.date_cutoff),
@@ -263,6 +303,7 @@ pub fn search_messages(
     SearchOutcome {
         results,
         total_seen: scan.total_seen,
+        unknown_mailbox: scan.unknown_mailbox,
     }
 }
 
@@ -338,6 +379,77 @@ mod tests {
         assert_eq!(scan_all(dir.path(), usize::MAX).results.len(), 2);
     }
 
+    /// An account whose INBOX, INBOX/Sent and INBOX/Archive/2015 hold one message each.
+    fn mail_root_with_mailboxes() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (mailbox, id) in [
+            ("INBOX.mbox", "in"),
+            ("INBOX.mbox/Sent.mbox", "sent"),
+            ("INBOX.mbox/Archive.mbox/2015.mbox", "old"),
+        ] {
+            let store = root
+                .path()
+                .join("ACCOUNT")
+                .join(mailbox)
+                .join("UUID/Data/Messages");
+            std::fs::create_dir_all(&store).unwrap();
+            write_message(&store, "1.emlx", id);
+        }
+        root
+    }
+
+    fn search_mailboxes(root: &Path, names: &[&str]) -> SearchOutcome {
+        let filters = Filters {
+            mailboxes: names.iter().map(|name| fold_label(name)).collect(),
+            ..Filters::default()
+        };
+        search_messages(root, &[], &filters, usize::MAX, None, false)
+    }
+
+    fn labels(outcome: &SearchOutcome) -> Vec<&str> {
+        let mut labels: Vec<&str> = outcome.results.iter().map(|r| r.mailbox.as_str()).collect();
+        labels.sort_unstable();
+        labels
+    }
+
+    #[test]
+    fn a_mailbox_filter_excludes_its_sub_mailboxes() {
+        // Every IMAP folder is nested under INBOX, so this must not be a prefix test.
+        let root = mail_root_with_mailboxes();
+        let outcome = search_mailboxes(root.path(), &["inbox"]);
+        assert_eq!(labels(&outcome), ["Inbox"]);
+        assert_eq!(outcome.total_seen, 1);
+        assert!(outcome.unknown_mailbox.is_none());
+    }
+
+    #[test]
+    fn mailbox_filters_are_or_combined_and_follow_the_label() {
+        let root = mail_root_with_mailboxes();
+        let outcome = search_mailboxes(root.path(), &["Sent", "Archive"]);
+        assert_eq!(labels(&outcome), ["Archive", "Sent"]);
+        assert_eq!(search_mailboxes(root.path(), &[]).results.len(), 3);
+    }
+
+    #[test]
+    fn an_unknown_mailbox_reports_the_ones_that_exist() {
+        let root = mail_root_with_mailboxes();
+        let unknown = search_mailboxes(root.path(), &["Snet"])
+            .unknown_mailbox
+            .unwrap();
+        assert_eq!(
+            Vec::from_iter(unknown.available),
+            ["Archive", "Inbox", "Sent"]
+        );
+    }
+
+    #[test]
+    fn an_empty_mailbox_is_not_an_unknown_one() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("ACCOUNT/INBOX.mbox/UUID/Data")).unwrap();
+        let outcome = search_mailboxes(root.path(), &["Inbox"]);
+        assert!(outcome.results.is_empty() && outcome.unknown_mailbox.is_none());
+    }
+
     #[test]
     fn messages_without_a_message_id_are_kept_apart() {
         // No identity to merge by, and an unsent draft is a real result.
@@ -382,7 +494,7 @@ mod tests {
         write_file(dir.path(), "c.emlx", 3_000_000);
         std::fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
 
-        let scan = find_emlx_files(dir.path(), None, None);
+        let scan = find_emlx_files(dir.path(), None, None, &[]);
         assert_eq!(scan.total_seen, 3);
         assert_eq!(scan.files.len(), 3);
         // No window means no stat, so no mtime is reported.
@@ -396,7 +508,7 @@ mod tests {
         write_file(dir.path(), "old_two.emlx", 1_500_000);
         write_file(dir.path(), "recent.emlx", 3_000_000);
 
-        let scan = find_emlx_files(dir.path(), Some(window_at(2_000_000)), None);
+        let scan = find_emlx_files(dir.path(), Some(window_at(2_000_000)), None, &[]);
         // total_seen still reflects everything the walk found.
         assert_eq!(scan.total_seen, 3);
         assert_eq!(scan.files.len(), 1);
@@ -410,7 +522,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_file(dir.path(), "old.emlx", 1_000_000);
 
-        let scan = find_emlx_files(dir.path(), Some(window_at(9_000_000)), None);
+        let scan = find_emlx_files(dir.path(), Some(window_at(9_000_000)), None, &[]);
         assert!(scan.files.is_empty());
         // The caller needs this to say "nothing in the window" rather than
         // "no mail directory".
@@ -420,7 +532,7 @@ mod tests {
     #[test]
     fn an_empty_directory_returns_empty_without_exiting() {
         let dir = tempfile::tempdir().unwrap();
-        let scan = find_emlx_files(dir.path(), None, None);
+        let scan = find_emlx_files(dir.path(), None, None, &[]);
         assert_eq!(scan.total_seen, 0);
         assert!(scan.files.is_empty());
     }
@@ -432,7 +544,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_file(dir.path(), "1234.partial.emlx", 3_000_000);
 
-        let scan = find_emlx_files(dir.path(), Some(window_at(2_000_000)), None);
+        let scan = find_emlx_files(dir.path(), Some(window_at(2_000_000)), None, &[]);
         assert_eq!(scan.files.len(), 1);
     }
 
@@ -448,7 +560,7 @@ mod tests {
         let link = dir.path().join("linked.emlx");
         std::os::unix::fs::symlink(target_dir.join("real.emlx"), &link).unwrap();
 
-        let scan = find_emlx_files(dir.path(), Some(window_at(2_000_000)), None);
+        let scan = find_emlx_files(dir.path(), Some(window_at(2_000_000)), None, &[]);
         // Both the original and the link.
         assert_eq!(scan.files.len(), 2);
         let linked = scan
@@ -470,7 +582,7 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         write_file(&nested, "deep.emlx", 3_000_000);
 
-        let scan = find_emlx_files(dir.path(), None, None);
+        let scan = find_emlx_files(dir.path(), None, None, &[]);
         assert_eq!(scan.total_seen, 1);
     }
 

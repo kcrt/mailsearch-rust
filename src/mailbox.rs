@@ -80,6 +80,19 @@ pub fn mailbox_label(path: &Path) -> String {
         .unwrap_or_else(|| folders.join("/"))
 }
 
+/// A mailbox label in the form labels are compared in: NFC and lowercase, so
+/// `inbox` finds `Inbox` and a typed `すべて` finds macOS's decomposed one.
+pub fn fold_label(label: &str) -> String {
+    label.trim().nfc().collect::<String>().to_lowercase()
+}
+
+/// Whether `dir` holds one mailbox's own messages: the `<uuid>` directory
+/// directly inside a `<name>.mbox`, as opposed to a sub-mailbox beside it.
+pub fn is_message_store(dir: &Path) -> bool {
+    let is_mbox = |path: &Path| path.extension().is_some_and(|ext| ext == "mbox");
+    !is_mbox(dir) && dir.parent().is_some_and(is_mbox)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

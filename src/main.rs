@@ -226,7 +226,21 @@ fn main() -> Result<()> {
         window,
         !config.no_index,
     );
-    if outcome.total_seen == 0 {
+    if let Some(unknown) = outcome
+        .unknown_mailbox
+        .as_ref()
+        .filter(|u| !u.available.is_empty())
+    {
+        eprintln!("\nError: No mailbox named {}.", config.mailbox.join(" or "));
+        eprintln!(
+            "\nAvailable: {}",
+            Vec::from_iter(unknown.available.iter().map(String::as_str)).join(", ")
+        );
+        std::process::exit(1);
+    }
+    // An empty mailbox is an ordinary empty result, not a missing Mail directory.
+    let empty_mailbox = !config.mailbox.is_empty() && outcome.unknown_mailbox.is_none();
+    if outcome.total_seen == 0 && !empty_mailbox {
         eprintln!("\nError: No .emlx files found in the Mail directory.");
         eprintln!(
             "\nPlease ensure that the Mail directory is correct and accessible from this tool."

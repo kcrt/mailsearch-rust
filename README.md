@@ -59,6 +59,7 @@ mailsearch attachments [OPTIONS] <TARGET>...   # list or save its attachments
 - `--from <PATTERN>` - Only match messages whose `From` header contains PATTERN. Repeatable, and repeats are OR-combined (`--from a --from b` = from either). Matched case-insensitively against the MIME-decoded header, so both the display name and the address work. AND-ed with the query. See [Filters](#filters).
 - `--attachment-name <PATTERN>` - Only match messages with an attachment whose filename contains PATTERN. Repeatable, and repeats are OR-combined. Matched case-insensitively against the decoded name. See [Filters](#filters).
 - `--has-attachment` - Only match messages carrying a real attachment. Embedded images (signature logos and the like) and detached cryptographic signatures (`smime.p7s`, `signature.asc`) do not count. See [Filters](#filters).
+- `--mailbox <NAME>` - Only search the mailbox NAME, as shown in the `mailbox` column: `Inbox`, `Sent`, `Draft`, `Trash`, `Archive`, `Junk`, `Outbox`, or the folder's own name. Case-insensitive; repeatable, and repeats are OR-combined. `Inbox` means the inbox itself, not the folders under it. Other mailboxes are not even listed, so searching a small one is fast. See [Filters](#filters).
 - `--no-index` - Ignore Apple Mail's Envelope Index and read every message file. An escape hatch; the results are the same either way, only slower. See [Envelope Index](#envelope-index).
 - `-r, --mail-root <DIR>` - Path to Apple Mail directory (default: `~/Library/Mail/V10`)
 - `-l, --limit <N>` - Limit number of results (default: unlimited)
@@ -284,6 +285,9 @@ mailsearch invoice --from accounts@example.com
 
 # The zip the committee office sent, by what it was called
 mailsearch --attachment-name '倫2026-001'
+
+# Everything in the inbox, newest first
+mailsearch --mailbox Inbox --sort date-desc
 ```
 
 `--from` exists because the query itself is matched against the headers *and*

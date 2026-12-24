@@ -1,5 +1,6 @@
 //! Configuration and CLI argument parsing.
 
+use crate::mailbox::fold_label;
 use crate::models::{Filters, DEFAULT_LIMIT, DEFAULT_MAIL_ROOT};
 use crate::sort::SortMode;
 pub use clap::Parser;
@@ -116,7 +117,7 @@ pub struct Config {
     #[arg(
         num_args = 1..,
         value_name = "QUERY",
-        required_unless_present_any = ["or_terms", "from", "has_attachment", "attachment_name"]
+        required_unless_present_any = ["or_terms", "from", "has_attachment", "attachment_name", "mailbox"]
     )]
     pub query: Vec<String>,
 
@@ -146,6 +147,12 @@ pub struct Config {
     // committee office sent" was previously unfindable except by memory.
     #[arg(long = "attachment-name", value_name = "PATTERN")]
     pub attachment_name: Vec<String>,
+
+    /// Only search the mailbox NAME, as shown in the mailbox column (Inbox,
+    /// Sent, Draft, Trash, Archive, Junk, Outbox, or the folder's own name);
+    /// repeatable (any of them matches)
+    #[arg(long = "mailbox", value_name = "NAME", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub mailbox: Vec<String>,
 
     /// Path to Mail directory
     #[arg(short = 'r', long = "mail-root", default_value = DEFAULT_MAIL_ROOT)]
@@ -248,6 +255,7 @@ impl Config {
             // Only the `dump` / `attachments` lookup sets this; a search has no
             // flag for it.
             message_id: None,
+            mailboxes: self.mailbox.iter().map(|name| fold_label(name)).collect(),
         }
     }
 
@@ -286,6 +294,9 @@ impl Config {
         }
         if !self.attachment_name.is_empty() {
             line.push_str(&format!(" +file:{}", self.attachment_name.join(",")));
+        }
+        if !self.mailbox.is_empty() {
+            line.push_str(&format!(" +mailbox:{}", self.mailbox.join(",")));
         }
         line
     }
@@ -351,6 +362,14 @@ mod tests {
         let config = parse(&["--from", "t.suzuki"]);
         assert_eq!(config.query_string(), "");
         assert_eq!(config.filters().from_patterns, ["t.suzuki"]);
+    }
+
+    #[test]
+    fn mailbox_alone_is_accepted_and_folded() {
+        let config = parse(&["--mailbox", "Inbox", "--mailbox", "SENT"]);
+        assert_eq!(config.filters().mailboxes, ["inbox", "sent"]);
+        assert_eq!(config.display_query(), "(any) +mailbox:Inbox,SENT");
+        assert!(try_parse(&["--mailbox", ""]).is_err());
     }
 
     #[test]
