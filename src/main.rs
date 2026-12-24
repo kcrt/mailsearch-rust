@@ -17,6 +17,8 @@ mod message;
 mod models;
 mod search;
 mod sort;
+#[cfg(test)]
+mod test_support;
 mod timewindow;
 mod tui;
 

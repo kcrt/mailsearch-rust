@@ -578,23 +578,10 @@ pub fn process_emlx_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{emlx, emlx_with_plist, fixture_path, mail};
     use std::path::PathBuf;
 
-    // Helper function to get fixture path
-    fn fixture_path(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("fixtures")
-            .join(name)
-    }
-
     // ========== matches_from / has_attachment tests ==========
-
-    // These parse a message from bytes rather than a fixture file: the point of
-    // each case is one header or one part, which reads better inline.
-    fn mail(raw: &str) -> mailparse::ParsedMail<'_> {
-        mailparse::parse_mail(raw.as_bytes()).unwrap()
-    }
 
     fn patterns(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| v.to_string()).collect()
@@ -707,31 +694,20 @@ mod tests {
 
     // ========== rfc822_slice tests ==========
 
-    /// An `.emlx` as Mail writes it, without the plist: length line, message.
-    ///
-    /// The count has to be right — [`rfc822_slice`] slices by it, so a
-    /// placeholder would truncate the fixture rather than the plist.
-    fn emlx(message: &str) -> String {
-        format!("{}\n{message}", message.len())
-    }
-
-    /// The same, with the trailing Apple plist every real `.emlx` carries.
-    fn emlx_with_plist(message: &str) -> Vec<u8> {
-        let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist><dict/></plist>\n";
-        format!("{}\n{message}{plist}", message.len()).into_bytes()
-    }
-
     #[test]
     fn the_trailing_plist_is_cut_off() {
         let raw = emlx_with_plist("Subject: hi\n\nbody\n");
-        assert_eq!(rfc822_slice(&raw).unwrap(), b"Subject: hi\n\nbody\n");
+        assert_eq!(
+            rfc822_slice(raw.as_bytes()).unwrap(),
+            b"Subject: hi\n\nbody\n"
+        );
     }
 
     #[test]
     fn a_single_part_body_does_not_swallow_the_plist() {
         // The case that appended binary rubbish to Apple Mail's own sent mail.
         let raw = emlx_with_plist("Content-Type: text/plain\n\nhello\n");
-        let mail = mailparse::parse_mail(rfc822_slice(&raw).unwrap()).unwrap();
+        let mail = mailparse::parse_mail(rfc822_slice(raw.as_bytes()).unwrap()).unwrap();
         assert_eq!(extract_email_text(&mail).trim(), "hello");
     }
 

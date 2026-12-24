@@ -310,16 +310,9 @@ pub fn search_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::emlx;
     use std::fs::File;
     use std::time::Duration;
-
-    /// Wrap a message as Apple Mail writes it: byte-count line, then the message.
-    ///
-    /// The count has to be right — [`crate::email`] slices by it to cut off the
-    /// trailing plist, so a placeholder here would truncate the fixture instead.
-    fn emlx(message: &str) -> String {
-        format!("{}\n{message}", message.len())
-    }
 
     /// Create an `.emlx`-shaped file and set its mtime to `epoch` seconds.
     fn write_file(dir: &Path, name: &str, epoch: i64) {

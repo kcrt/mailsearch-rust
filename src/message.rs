@@ -569,8 +569,7 @@ mod tests {
     /// Write an `.emlx` with a correct byte-count line and the trailing plist.
     fn write_emlx(dir: &Path, name: &str, message: &str) -> PathBuf {
         let path = dir.join(name);
-        let plist = "<?xml version=\"1.0\"?>\n<plist><dict/></plist>\n";
-        std::fs::write(&path, format!("{}\n{message}{plist}", message.len())).unwrap();
+        std::fs::write(&path, crate::test_support::emlx_with_plist(message)).unwrap();
         path
     }
 
