@@ -25,10 +25,11 @@ mod tui;
 
 use anyhow::{Context, Result};
 use config::{Cli, Command, Config, Parser, TargetArgs};
-use search::search_messages;
+use search::{search_messages, UnknownMailbox};
 use sort::{sort_results, SortMode};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use timewindow::Window;
 use tui::run_tui;
 
 /// Expand tilde and resolve relative paths from home directory.
@@ -78,7 +79,7 @@ fn tsv_line(result: &models::SearchResult) -> String {
 ///
 /// Returns the paths that resolved plus whether anything failed, so the process
 /// can still exit non-zero when some of the work did not happen.
-fn resolve_targets(args: &TargetArgs) -> (Vec<std::path::PathBuf>, bool) {
+fn resolve_targets(args: &TargetArgs) -> (Vec<PathBuf>, bool) {
     let mail_root = expand_mail_root_path(args.mail_root.clone()).unwrap_or_default();
     let mut paths = Vec::new();
     let mut failed = false;
@@ -158,6 +159,54 @@ fn run_command(command: &Command) -> Result<()> {
     Ok(())
 }
 
+/// `last 1 day`, `last 7 days`.
+fn last_days(days: u32) -> String {
+    format!("last {days} day{}", if days == 1 { "" } else { "s" })
+}
+
+/// Say what is about to be searched, before the scan starts.
+fn print_search_banner(mail_root: &Path, display_query: &str, period: Option<(u32, Window)>) {
+    println!("Searching Mail files...");
+    println!("   Directory: {}", mail_root.display());
+    println!("   Query: {display_query}");
+    if let Some((days, window)) = period {
+        // Dates are displayed in UTC throughout, so name the zone here: this
+        // is the one line a reader would compare against their wall clock.
+        println!(
+            "   Period: {} (since {} UTC)",
+            last_days(days),
+            email::format_timestamp(window.date_cutoff).unwrap_or_else(|| "unknown".to_string())
+        );
+    }
+    println!();
+}
+
+fn exit_mail_root_missing(mail_root: &Path) -> ! {
+    eprintln!("Error: Mail directory not found:");
+    eprintln!("   {}", mail_root.display());
+    eprintln!("\nTo fix this:");
+    eprintln!("   1. Open System Settings → Privacy & Security → Full Disk Access");
+    eprintln!("   2. Add Terminal or your IDE to the allowed applications");
+    eprintln!("   3. Restart Terminal/IDE and try again");
+    std::process::exit(1);
+}
+
+fn exit_unknown_mailbox(requested: &[String], unknown: &UnknownMailbox) -> ! {
+    eprintln!("\nError: No mailbox named {}.", requested.join(" or "));
+    eprintln!(
+        "\nAvailable: {}",
+        Vec::from_iter(unknown.available.iter().map(String::as_str)).join(", ")
+    );
+    std::process::exit(1);
+}
+
+fn exit_no_mail_found(mail_root: &Path) -> ! {
+    eprintln!("\nError: No .emlx files found in the Mail directory.");
+    eprintln!("\nPlease ensure that the Mail directory is correct and accessible from this tool.");
+    eprintln!("\n    Directory: {}", mail_root.display());
+    std::process::exit(1);
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(command) = &cli.command {
@@ -169,13 +218,7 @@ fn main() -> Result<()> {
     config.mail_root = expand_mail_root_path(config.mail_root)?;
 
     if !config.mail_root.exists() {
-        eprintln!("Error: Mail directory not found:");
-        eprintln!("   {}", config.mail_root.display());
-        eprintln!("\nTo fix this:");
-        eprintln!("   1. Open System Settings → Privacy & Security → Full Disk Access");
-        eprintln!("   2. Add Terminal or your IDE to the allowed applications");
-        eprintln!("   3. Restart Terminal/IDE and try again");
-        std::process::exit(1);
+        exit_mail_root_missing(&config.mail_root);
     }
 
     // Build OR-groups (outer = OR, inner = AND terms) once, then reuse across the scan.
@@ -195,21 +238,7 @@ fn main() -> Result<()> {
 
     // Status messages would corrupt stdout in JSON/TSV mode; suppress them there.
     if !config.machine_output() {
-        println!("Searching Mail files...");
-        println!("   Directory: {}", config.mail_root.display());
-        println!("   Query: {}", display_query);
-        if let (Some(days), Some(window)) = (days, window) {
-            // Dates are displayed in UTC throughout, so name the zone here: this
-            // is the one line a reader would compare against their wall clock.
-            println!(
-                "   Period: last {} day{} (since {} UTC)",
-                days,
-                if days == 1 { "" } else { "s" },
-                email::format_timestamp(window.date_cutoff)
-                    .unwrap_or_else(|| "unknown".to_string())
-            );
-        }
-        println!();
+        print_search_banner(&config.mail_root, &display_query, days.zip(window));
     }
 
     // Only early-terminate during the scan when no sort is requested; otherwise we must
@@ -234,22 +263,12 @@ fn main() -> Result<()> {
         .as_ref()
         .filter(|u| !u.available.is_empty())
     {
-        eprintln!("\nError: No mailbox named {}.", config.mailbox.join(" or "));
-        eprintln!(
-            "\nAvailable: {}",
-            Vec::from_iter(unknown.available.iter().map(String::as_str)).join(", ")
-        );
-        std::process::exit(1);
+        exit_unknown_mailbox(&config.mailbox, unknown);
     }
     // An empty mailbox is an ordinary empty result, not a missing Mail directory.
     let empty_mailbox = !config.mailbox.is_empty() && outcome.unknown_mailbox.is_none();
     if outcome.total_seen == 0 && !empty_mailbox {
-        eprintln!("\nError: No .emlx files found in the Mail directory.");
-        eprintln!(
-            "\nPlease ensure that the Mail directory is correct and accessible from this tool."
-        );
-        eprintln!("\n    Directory: {}", config.mail_root.display());
-        std::process::exit(1);
+        exit_no_mail_found(&config.mail_root);
     }
 
     let mut results = outcome.results;
@@ -269,12 +288,10 @@ fn main() -> Result<()> {
         // "the query matched nothing" when it was the date restriction.
         match days {
             Some(days) => println!(
-                "\nNo messages from the last {} day{} matching: {}",
-                days,
-                if days == 1 { "" } else { "s" },
-                display_query
+                "\nNo messages from the {} matching: {display_query}",
+                last_days(days)
             ),
-            None => println!("\nNo messages found matching: {}", display_query),
+            None => println!("\nNo messages found matching: {display_query}"),
         }
     } else {
         // Run TUI
