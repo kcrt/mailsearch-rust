@@ -2,13 +2,6 @@
 
 use serde::Serialize;
 
-/// Text part for highlighting - either matched search term or normal text.
-#[derive(Debug, Clone, Copy)]
-pub enum TextPart<'a> {
-    Matched(&'a str),
-    Normal(&'a str),
-}
-
 /// Represents a single search result from an email message.
 ///
 /// Serializes to metadata only; the message body (`content`) is intentionally

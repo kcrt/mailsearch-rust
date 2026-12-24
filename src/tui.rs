@@ -511,7 +511,7 @@ fn handle_normal_mode_input(
             if let Some(result) = app.selected_result() {
                 with_terminal_suspended(terminal, || {
                     if let Err(e) = open::that(&result.file_path) {
-                        eprintln!("Failed to open file: {}", e);
+                        eprintln!("Failed to open file: {e}");
                     }
                 });
             }
@@ -520,7 +520,7 @@ fn handle_normal_mode_input(
             if let Some(result) = app.selected_result() {
                 with_terminal_suspended(terminal, || {
                     if let Err(e) = ql_command(&result.file_path) {
-                        eprintln!("QuickLook failed: {}", e);
+                        eprintln!("QuickLook failed: {e}");
                     }
                 });
             }

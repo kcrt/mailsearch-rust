@@ -1,8 +1,14 @@
 //! Text highlighting utilities for search results.
 
-use crate::models::TextPart;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+
+/// Text part for highlighting - either matched search term or normal text.
+#[derive(Debug, Clone, Copy)]
+pub enum TextPart<'a> {
+    Matched(&'a str),
+    Normal(&'a str),
+}
 
 /// Tokenize text into matched and non-matched parts for highlighting.
 /// Returns a vector of lines, where each line is a vector of TextParts.
@@ -39,9 +45,7 @@ pub fn tokenize_with_highlighting<'a>(text: &'a str, terms: &[String]) -> Vec<Ve
                         last_end = start + len;
                     }
                     None => {
-                        if last_end < line.len() {
-                            parts.push(TextPart::Normal(&line[last_end..]));
-                        }
+                        parts.push(TextPart::Normal(&line[last_end..]));
                         break;
                     }
                 }

@@ -273,9 +273,7 @@ fn main() -> Result<()> {
 
     let mut results = outcome.results;
     sort_results(&mut results, config.sort);
-    if results.len() > config.limit {
-        results.truncate(config.limit);
-    }
+    results.truncate(config.limit);
 
     if config.json {
         println!("{}", serde_json::to_string_pretty(&results)?);
