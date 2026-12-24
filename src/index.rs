@@ -94,8 +94,12 @@ impl Candidates {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
         )
         .ok()?;
+        Self::from_connection(&connection, filters)
+    }
 
-        let known = collect_ids(&connection, "SELECT ROWID FROM messages", &[])?;
+    /// The selection itself, against an index that is already open.
+    fn from_connection(connection: &Connection, filters: &Filters) -> Option<Self> {
+        let known = collect_ids(connection, "SELECT ROWID FROM messages", &[])?;
         // An empty index is indistinguishable from one we failed to understand,
         // and narrowing to nothing would report "no results" for every search.
         if known.is_empty() {
@@ -104,7 +108,7 @@ impl Candidates {
 
         let (clause, params) = matching_clause(filters);
         let sql = format!("SELECT ROWID FROM messages WHERE {clause}");
-        let matching = collect_ids(&connection, &sql, &params)?;
+        let matching = collect_ids(connection, &sql, &params)?;
 
         Some(Self { known, matching })
     }
@@ -133,8 +137,9 @@ fn collect_ids(connection: &Connection, sql: &str, params: &[String]) -> Option<
 }
 
 /// The `WHERE` clause selecting messages that pass `filters`, plus its parameters.
+/// Only called when [`narrows`] holds, so there is at least one sender pattern.
 ///
-/// Every clause here is deliberately at least as permissive as the real check
+/// The clause is deliberately at least as permissive as the real check
 /// the scan performs afterwards, because a false positive only costs one file
 /// read while a false negative loses a message:
 ///
@@ -150,26 +155,21 @@ fn collect_ids(connection: &Connection, sql: &str, params: &[String]) -> Option<
 /// to index, not of which messages have attachments, so only the scan's own MIME
 /// walk can answer that.
 fn matching_clause(filters: &Filters) -> (String, Vec<String>) {
-    let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<String> = Vec::new();
-
-    if !filters.from_patterns.is_empty() {
-        let mut senders: Vec<String> = Vec::new();
-        for pattern in &filters.from_patterns {
-            params.push(format!("%{}%", escape_like(pattern)));
-            let placeholder = format!("?{}", params.len());
-            senders.push(format!(
-                "a.address LIKE {placeholder} ESCAPE '{LIKE_ESCAPE}' \
-                 OR a.comment LIKE {placeholder} ESCAPE '{LIKE_ESCAPE}'"
-            ));
-        }
-        clauses.push(format!(
-            "EXISTS (SELECT 1 FROM addresses a WHERE a.ROWID = messages.sender AND ({}))",
-            senders.join(" OR ")
+    let mut senders: Vec<String> = Vec::new();
+    for pattern in &filters.from_patterns {
+        params.push(format!("%{}%", escape_like(pattern)));
+        let placeholder = format!("?{}", params.len());
+        senders.push(format!(
+            "a.address LIKE {placeholder} ESCAPE '{LIKE_ESCAPE}' \
+             OR a.comment LIKE {placeholder} ESCAPE '{LIKE_ESCAPE}'"
         ));
     }
-
-    (clauses.join(" AND "), params)
+    let clause = format!(
+        "EXISTS (SELECT 1 FROM addresses a WHERE a.ROWID = messages.sender AND ({}))",
+        senders.join(" OR ")
+    );
+    (clause, params)
 }
 
 /// Escape `LIKE` wildcards so a pattern is matched literally.
@@ -254,11 +254,7 @@ mod tests {
 
     /// Select against a fixture the way [`Candidates::load`] does.
     fn select(connection: &Connection, filters: &Filters) -> Candidates {
-        let known = collect_ids(connection, "SELECT ROWID FROM messages", &[]).unwrap();
-        let (clause, params) = matching_clause(filters);
-        let sql = format!("SELECT ROWID FROM messages WHERE {clause}");
-        let matching = collect_ids(connection, &sql, &params).unwrap();
-        Candidates { known, matching }
+        Candidates::from_connection(connection, filters).unwrap()
     }
 
     #[test]
