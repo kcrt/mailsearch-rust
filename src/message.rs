@@ -14,7 +14,9 @@
 //! (which the standard does not allow, but Outlook does anyway) comes back
 //! decoded, so nothing here has to unpick it.
 
-use crate::email::rfc822_slice;
+use crate::email::{
+    cached_regex, html_tag_regex, is_declared_attachment, is_inline, is_multipart, rfc822_slice,
+};
 use anyhow::{Context, Result};
 use mailparse::{MailHeaderMap, ParsedMail};
 use std::path::{Path, PathBuf};
@@ -225,7 +227,7 @@ fn collect_attachments(
     with_payload: bool,
     out: &mut Vec<(Attachment, Option<Vec<u8>>)>,
 ) {
-    if part.ctype.mimetype.to_lowercase().starts_with("multipart/") {
+    if is_multipart(part) {
         for subpart in &part.subparts {
             collect_attachments(subpart, with_payload, out);
         }
@@ -455,46 +457,16 @@ fn name_key(name: &str) -> String {
         .collect()
 }
 
-/// Whether a named part is embedded in the message rather than attached to it.
-///
-/// Mirrors the reasoning in `crate::email::part_is_attachment`, which is what
-/// `--has-attachment` uses; the two must agree or a message could be found by a
-/// filter and then listed as having nothing.
-fn is_inline(part: &ParsedMail<'_>) -> bool {
-    let disposition = part.get_content_disposition();
-    if matches!(
-        disposition.disposition,
-        mailparse::DispositionType::Attachment
-    ) {
-        return false;
-    }
-    // `mailparse` reports `Inline` both for an explicit header and for no header
-    // at all, so the header's presence has to be checked separately.
-    if part
-        .headers
-        .get_first_header("Content-Disposition")
-        .is_some()
-    {
-        return true;
-    }
-    // No disposition at all: a `Content-ID` means the HTML body references it as
-    // `cid:`, which is how older Outlook and Word mark a signature image.
-    part.headers.get_first_header("Content-ID").is_some()
-}
-
 /// Find the first plain and the first HTML body part.
 ///
 /// Attachments are skipped, so a message whose only HTML is an attached `.html`
 /// file does not have it mistaken for the body.
 fn collect_body(part: &ParsedMail<'_>, plain: &mut Option<String>, html: &mut Option<String>) {
-    if matches!(
-        part.get_content_disposition().disposition,
-        mailparse::DispositionType::Attachment
-    ) {
+    if is_declared_attachment(part) {
         return;
     }
     let mimetype = part.ctype.mimetype.to_lowercase();
-    if mimetype.starts_with("multipart/") {
+    if is_multipart(part) {
         for subpart in &part.subparts {
             collect_body(subpart, plain, html);
         }
@@ -505,6 +477,12 @@ fn collect_body(part: &ParsedMail<'_>, plain: &mut Option<String>, html: &mut Op
     }
 }
 
+// Cached regex patterns for the display-oriented HTML conversion.
+cached_regex!(line_break_tag_regex, r"(?i)<br\s*/?>");
+cached_regex!(block_end_tag_regex, r"(?i)</(p|div|tr|li|h[1-6])\s*>");
+cached_regex!(cell_end_tag_regex, r"(?i)</t[dh]\s*>");
+cached_regex!(blank_lines_regex, r"\n[ \t]*(\n[ \t]*)+");
+
 /// Convert an HTML body to text, keeping the line structure.
 ///
 /// Deliberately not `crate::email::strip_html_tags`, which collapses every run
@@ -513,24 +491,17 @@ fn collect_body(part: &ParsedMail<'_>, plain: &mut Option<String>, html: &mut Op
 fn html_to_text(html: &str) -> String {
     let mut text = crate::email::strip_html_blocks(html);
     for (pattern, replacement) in [
-        (r"(?i)<br\s*/?>", "\n"),
-        (r"(?i)</(p|div|tr|li|h[1-6])\s*>", "\n"),
-        (r"(?i)</t[dh]\s*>", "\t"),
+        (line_break_tag_regex(), "\n"),
+        (block_end_tag_regex(), "\n"),
+        (cell_end_tag_regex(), "\t"),
+        (html_tag_regex(), ""),
     ] {
-        text = regex::Regex::new(pattern)
-            .expect("static pattern")
-            .replace_all(&text, replacement)
-            .into_owned();
+        text = pattern.replace_all(&text, replacement).into_owned();
     }
-    text = regex::Regex::new("<[^>]+>")
-        .expect("static pattern")
-        .replace_all(&text, "")
-        .into_owned();
     text = unescape_entities(&text);
     // Collapse runs of blank lines, but keep single ones: HTML mail is full of
     // layout newlines that would otherwise leave the text full of holes.
-    regex::Regex::new(r"\n[ \t]*(\n[ \t]*)+")
-        .expect("static pattern")
+    blank_lines_regex()
         .replace_all(&text, "\n\n")
         .trim()
         .to_string()

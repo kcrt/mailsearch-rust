@@ -4,21 +4,20 @@ use crate::models::{DATE_FORMAT, NO_SUBJECT, UNKNOWN_SENDER};
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeZone, Utc};
 use mailparse::dateparse;
 use mailparse::MailHeaderMap;
-use regex::Regex;
-use std::sync::OnceLock;
 
 /// Macro to generate cached regex functions.
 macro_rules! cached_regex {
-    ($name:ident, $pattern:literal) => {
-        fn $name() -> &'static Regex {
-            static REGEX: OnceLock<Regex> = OnceLock::new();
-            REGEX.get_or_init(|| Regex::new($pattern).unwrap())
+    ($visibility:vis $name:ident, $pattern:literal) => {
+        $visibility fn $name() -> &'static regex::Regex {
+            static REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            REGEX.get_or_init(|| regex::Regex::new($pattern).unwrap())
         }
     };
 }
+pub(crate) use cached_regex;
 
 // Cached regex patterns for HTML stripping.
-cached_regex!(html_tag_regex, r"<[^>]+>");
+cached_regex!(pub html_tag_regex, r"<[^>]+>");
 cached_regex!(style_block_regex, r"(?is)<style[^>]*>.*?</style>");
 cached_regex!(script_block_regex, r"(?is)<script[^>]*>.*?</script>");
 cached_regex!(html_comment_regex, r"(?s)<!--.*?-->");
@@ -157,8 +156,7 @@ fn extract_body_text(mail: &mailparse::ParsedMail<'_>, text_parts: &mut Vec<Stri
     let content_type = mail.ctype.mimetype.to_lowercase();
 
     // Skip attachments
-    let cd = mail.get_content_disposition();
-    if let mailparse::DispositionType::Attachment = cd.disposition {
+    if is_declared_attachment(mail) {
         return;
     }
 
@@ -172,7 +170,7 @@ fn extract_body_text(mail: &mailparse::ParsedMail<'_>, text_parts: &mut Vec<Stri
         if let Ok(text) = mail.get_body() {
             text_parts.push(strip_html_tags(&text));
         }
-    } else if content_type.starts_with("multipart/") {
+    } else if is_multipart(mail) {
         for subpart in &mail.subparts {
             extract_body_text(subpart, text_parts);
         }
@@ -233,6 +231,35 @@ pub fn matches_from(mail: &mailparse::ParsedMail<'_>, patterns: &[String]) -> bo
     patterns.iter().any(|pattern| from.contains(pattern))
 }
 
+/// Whether a part is a container for other parts rather than content itself.
+pub fn is_multipart(part: &mailparse::ParsedMail<'_>) -> bool {
+    part.ctype.mimetype.to_lowercase().starts_with("multipart/")
+}
+
+/// Whether a part explicitly says `Content-Disposition: attachment`.
+pub fn is_declared_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
+    matches!(
+        part.get_content_disposition().disposition,
+        mailparse::DispositionType::Attachment
+    )
+}
+
+/// Whether a part is embedded in the message rather than attached to it.
+///
+/// Shared by `--has-attachment` (through [`part_is_attachment`], which explains
+/// the shapes involved) and the attachment listing, so the two cannot disagree
+/// about what is embedded.
+pub fn is_inline(part: &mailparse::ParsedMail<'_>) -> bool {
+    if is_declared_attachment(part) {
+        return false;
+    }
+    // Either explicitly inline (or form-data/extension), or referenced from the
+    // HTML body as `cid:`.
+    ["Content-Disposition", "Content-ID"]
+        .iter()
+        .any(|header| part.headers.get_first_header(header).is_some())
+}
+
 /// Whether a single part counts as a real attachment.
 ///
 /// Embedded images are the whole difficulty here: a signature logo is a named
@@ -255,32 +282,18 @@ pub fn matches_from(mail: &mailparse::ParsedMail<'_>, patterns: &[String]) -> bo
 /// sender declared it an attachment, it is one — with the single exception of a
 /// cryptographic signature; see [`is_detached_signature`].
 fn part_is_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
-    if part.ctype.mimetype.to_lowercase().starts_with("multipart/") {
+    if is_multipart(part) || is_detached_signature(&part.ctype.mimetype) {
         return false;
     }
-    if is_detached_signature(&part.ctype.mimetype) {
-        return false;
-    }
-    let disposition = part.get_content_disposition();
-    if matches!(
-        disposition.disposition,
-        mailparse::DispositionType::Attachment
-    ) {
+    if is_declared_attachment(part) {
         return true;
     }
-    if part
-        .headers
-        .get_first_header("Content-Disposition")
-        .is_some()
-    {
-        // Explicitly inline (or form-data/extension): not an attachment.
+    if is_inline(part) {
         return false;
     }
-    if part.headers.get_first_header("Content-ID").is_some() {
-        // Referenced from the HTML body as `cid:`, i.e. embedded, not attached.
-        return false;
-    }
-    disposition.params.contains_key("filename")
+    part.get_content_disposition()
+        .params
+        .contains_key("filename")
         || part.ctype.params.contains_key("name")
         || is_embedded_message(part)
 }

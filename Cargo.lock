@@ -681,7 +681,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unicode-normalization",
- "unicode-width 0.2.0",
  "walkdir",
 ]
 

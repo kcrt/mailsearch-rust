@@ -84,50 +84,41 @@ impl App {
         }
 
         // Get base indices (either filtered or all)
-        let base_indices: Vec<usize> = if let Some(ref filtered) = self.filtered_indices {
-            filtered.clone()
-        } else {
-            (0..self.results.len()).collect()
-        };
-
-        let mut sorted: Vec<usize> = base_indices;
+        let mut sorted: Vec<usize> = self
+            .filtered_indices
+            .clone()
+            .unwrap_or_else(|| (0..self.results.len()).collect());
         sorted
             .sort_by(|&a, &b| compare_results(&self.results[a], &self.results[b], self.sort_mode));
 
         self.sorted_indices = Some(sorted);
     }
 
-    pub fn selected_result(&self) -> Option<&SearchResult> {
-        // Get the index based on sorted -> filtered -> direct
-        // If both filters are applied, sorted contains filtered + sorted indices
-        let idx = if let Some(ref sorted) = self.sorted_indices {
-            sorted.get(self.selected).copied()
-        } else if let Some(ref filtered) = self.filtered_indices {
-            filtered.get(self.selected).copied()
-        } else {
-            Some(self.selected)
+    /// The indices into `results` currently shown, in display order, or `None`
+    /// when every result is shown as is. Sorting is applied on top of the
+    /// filter, so sorted indices already reflect it.
+    fn active_indices(&self) -> Option<&[usize]> {
+        self.sorted_indices
+            .as_deref()
+            .or(self.filtered_indices.as_deref())
+    }
+
+    /// The result shown at `position` in the list.
+    fn visible_result(&self, position: usize) -> Option<&SearchResult> {
+        let index = match self.active_indices() {
+            Some(indices) => *indices.get(position)?,
+            None => position,
         };
-        idx.and_then(|i| self.results.get(i))
+        self.results.get(index)
+    }
+
+    pub fn selected_result(&self) -> Option<&SearchResult> {
+        self.visible_result(self.selected)
     }
 
     pub fn visible_results_count(&self) -> usize {
-        if let Some(ref sorted) = self.sorted_indices {
-            sorted.len()
-        } else {
-            self.filtered_indices
-                .as_ref()
-                .map_or(self.results.len(), |v| v.len())
-        }
-    }
-
-    fn get_visible_indices(&self) -> Vec<usize> {
-        if let Some(ref sorted) = self.sorted_indices {
-            sorted.clone()
-        } else if let Some(ref filtered) = self.filtered_indices {
-            filtered.clone()
-        } else {
-            (0..self.results.len()).collect()
-        }
+        self.active_indices()
+            .map_or(self.results.len(), <[usize]>::len)
     }
 
     pub fn next(&mut self) {
@@ -308,6 +299,18 @@ fn match_filter(filter: &FilterType, result: &SearchResult) -> bool {
     }
 }
 
+/// One line of `(key, action)` hints for the help footer, keys emphasised.
+fn key_hints(hints: &[(&'static str, &'static str)]) -> Line<'static> {
+    let key_style = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
+    Line::from_iter(
+        hints
+            .iter()
+            .flat_map(|&(key, action)| [Span::styled(key, key_style), Span::raw(action)]),
+    )
+}
+
 /// Draw the TUI interface.
 fn draw_ui(f: &mut Frame, app: &App) {
     let size = f.area();
@@ -329,18 +332,10 @@ fn draw_ui(f: &mut Frame, app: &App) {
         .constraints([Constraint::Min(1), Constraint::Length(help_height)].as_ref())
         .split(chunks[1]);
 
-    // Get visible results based on filter and sort
-    let visible_indices = app.get_visible_indices();
-    let visible_results: Vec<(usize, &SearchResult)> = visible_indices
-        .iter()
-        .map(|&i| (i, &app.results[i]))
-        .collect();
-
-    // Results list
-    let items: Vec<ListItem> = visible_results
-        .iter()
-        .enumerate()
-        .map(|(display_idx, (_, result))| {
+    // Results list, as filtered and sorted
+    let items: Vec<ListItem> = (0..app.visible_results_count())
+        .filter_map(|position| Some((position, app.visible_result(position)?)))
+        .map(|(display_idx, result)| {
             let style = if display_idx == app.selected {
                 Style::default()
                     .fg(Color::Cyan)
@@ -436,35 +431,11 @@ fn draw_ui(f: &mut Frame, app: &App) {
     // Help footer
     let help_text = if app.filter_mode {
         vec![
-            Line::from(vec![
-                Span::styled(
-                    " / ",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" Filter "),
-                Span::styled(
-                    " Esc ",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" Cancel "),
-                Span::styled(
-                    " Enter ",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" Apply "),
-                Span::styled(
-                    " Ctrl+U ",
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" Clear "),
+            key_hints(&[
+                (" / ", " Filter "),
+                (" Esc ", " Cancel "),
+                (" Enter ", " Apply "),
+                (" Ctrl+U ", " Clear "),
             ]),
             Line::from(vec![
                 Span::styled("Filter: ", Style::default().fg(Color::Yellow)),
@@ -472,49 +443,13 @@ fn draw_ui(f: &mut Frame, app: &App) {
             ]),
         ]
     } else {
-        vec![Line::from(vec![
-            Span::styled(
-                " ↑↓ ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" Navigate "),
-            Span::styled(
-                " s ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" Sort "),
-            Span::styled(
-                " Space ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" QuickLook "),
-            Span::styled(
-                " Enter ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" Open "),
-            Span::styled(
-                " / ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" Filter "),
-            Span::styled(
-                " q ",
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::raw(" Quit "),
+        vec![key_hints(&[
+            (" ↑↓ ", " Navigate "),
+            (" s ", " Sort "),
+            (" Space ", " QuickLook "),
+            (" Enter ", " Open "),
+            (" / ", " Filter "),
+            (" q ", " Quit "),
         ])]
     };
 
