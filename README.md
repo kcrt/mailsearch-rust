@@ -313,7 +313,7 @@ Deciding what counts as an attachment is the fiddly part. Two kinds of part look
 exactly like an attachment and are excluded:
 
 - **Embedded images.** A signature logo is a named image part like any other.
-  See `part_is_attachment` in `src/email.rs` for the two shapes these arrive in.
+  See `part_is_attachment` in `src/mime_part.rs` for the two shapes these arrive in.
 - **Detached signatures.** S/MIME and PGP signed mail carries `smime.p7s` or
   `signature.asc` as a sibling part declared `Content-Disposition: attachment`,
   which no structural test can tell from a real file. Nobody looking for "mail

@@ -14,8 +14,10 @@
 //! (which the standard does not allow, but Outlook does anyway) comes back
 //! decoded, so nothing here has to unpick it.
 
-use crate::email::{
-    cached_regex, html_tag_regex, is_declared_attachment, is_inline, is_multipart, rfc822_slice,
+use crate::email::{cached_regex, html_tag_regex, rfc822_slice};
+use crate::mime_part::{
+    embedded_message_bytes, is_declared_attachment, is_inline, is_multipart, part_file_name,
+    EMBEDDED_MESSAGE,
 };
 use anyhow::{Context, Result};
 use mailparse::{MailHeaderMap, ParsedMail};
@@ -189,35 +191,6 @@ impl Message {
     }
 }
 
-/// Decode any RFC 2047 encoded words left in a MIME parameter value.
-///
-/// `mailparse` decodes a plain `filename="=?iso-2022-jp?B?…?="`, but not one
-/// Outlook splits across RFC 2231 continuations:
-///
-/// ```text
-/// filename*0="=?iso-2022-jp?B?GyRCPzc1LBsoQjI2MDQxNSAbJEJOURsoQjIwMjYtMDAxIBsk";
-/// filename*1="QjszGyhC?=  =?iso-2022-jp?B?GyRCRURCQE86GyhCKBskQj9XQi4bKEIpGyRC";
-/// filename*2="M1gycRsoQi56aXA=?=";
-/// ```
-///
-/// The base64 is split mid-word, so the segments have to be joined before
-/// anything can be decoded — which `mailparse` does — and only then decoded,
-/// which it does not. Without this pass the name is shown as its own encoding.
-///
-/// The decoding itself is handed back to `mailparse` by wrapping the value in a
-/// synthetic header, rather than reimplemented: encoded-word parsing is fiddly,
-/// and the charset support behind it is the reason NEC/IBM extension characters
-/// survive at all.
-pub fn decode_encoded_words(value: &str) -> String {
-    if !value.contains("=?") {
-        return value.to_string();
-    }
-    let synthetic = format!("X: {value}");
-    mailparse::parse_header(synthetic.as_bytes())
-        .map(|(header, _)| header.get_value())
-        .unwrap_or_else(|_| value.to_string())
-}
-
 /// Walk the message, collecting the parts that are attachments.
 ///
 /// `with_payload` decides whether each part's content is decoded as well; see
@@ -237,7 +210,7 @@ fn collect_attachments(
     // opened for its own attachments, which `mailparse` does not descend into.
     // Those come from the bytes in the `.emlx`; when the message is still on the
     // server, or only in the sidecar, only the `.eml` itself is listed.
-    if let Some(bytes) = crate::email::embedded_message_bytes(part) {
+    if let Some(bytes) = embedded_message_bytes(part) {
         if let Ok(inner) = mailparse::parse_mail(&bytes) {
             collect_attachment(part, with_payload, out);
             collect_attachments(&inner, with_payload, out);
@@ -247,14 +220,14 @@ fn collect_attachments(
     collect_attachment(part, with_payload, out);
 }
 
-/// Record one leaf part if it is named, per [`crate::email::part_file_name`].
+/// Record one leaf part if it is named, per [`part_file_name`].
 fn collect_attachment(
     part: &ParsedMail<'_>,
     with_payload: bool,
     out: &mut Vec<(Attachment, Option<Vec<u8>>)>,
 ) {
     let disposition = part.get_content_disposition();
-    let Some(name) = crate::email::part_file_name(part) else {
+    let Some(name) = part_file_name(part) else {
         return;
     };
 
@@ -341,7 +314,7 @@ fn resolve_sidecar(
         let index = by_name.or_else(|| {
             attachment
                 .mimetype
-                .eq_ignore_ascii_case("message/rfc822")
+                .eq_ignore_ascii_case(EMBEDDED_MESSAGE)
                 .then(|| {
                     files.iter().position(|file| {
                         file.key.to_lowercase().ends_with(SIDECAR_MESSAGE_EXTENSION)

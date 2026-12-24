@@ -14,6 +14,7 @@ mod highlight;
 mod index;
 mod mailbox;
 mod message;
+mod mime_part;
 mod models;
 mod search;
 mod sort;
